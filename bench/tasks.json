@@ -1,0 +1,191 @@
+[
+  {
+    "id": "between",
+    "task": "generate",
+    "prompt": "fn bool between int lo x hi. Вернуть true ровно при lo ≤ x ≤ hi. При lo > hi вернуть false.",
+    "checks": [
+      [
+        [
+          1,
+          1,
+          1
+        ],
+        true
+      ],
+      [
+        [
+          5,
+          4,
+          3
+        ],
+        false
+      ],
+      [
+        [
+          -5,
+          0,
+          9
+        ],
+        true
+      ],
+      [
+        [
+          -4,
+          12,
+          10
+        ],
+        false
+      ]
+    ]
+  },
+  {
+    "id": "seconds",
+    "task": "generate",
+    "prompt": "fn int seconds int m s. Требовать 0 ≤ m ≤ 1440 и 0 ≤ s < 60 через in. Вернуть число секунд.",
+    "checks": [
+      [
+        [
+          1,
+          30
+        ],
+        90
+      ],
+      [
+        [
+          1440,
+          59
+        ],
+        86459
+      ],
+      [
+        [
+          -1,
+          0
+        ],
+        "E_IN"
+      ],
+      [
+        [
+          0,
+          60
+        ],
+        "E_IN"
+      ]
+    ]
+  },
+  {
+    "id": "guard",
+    "task": "complete",
+    "prompt": "fn int guard int n d return if ? 0 div n d",
+    "goal": "При нулевом знаменателе вернуть ноль. Иначе вернуть частное.",
+    "checks": [
+      [
+        [
+          7,
+          0
+        ],
+        0
+      ],
+      [
+        [
+          -7,
+          3
+        ],
+        -2
+      ],
+      [
+        [
+          6,
+          -2
+        ],
+        -3
+      ],
+      [
+        [
+          -2147483648,
+          -1
+        ],
+        "E_OVERFLOW"
+      ]
+    ]
+  },
+  {
+    "id": "order",
+    "task": "predict",
+    "prompt": "fn int order int x let int y + x 1 return if == x 2147483647 0 y",
+    "inputs": [
+      [
+        2147483647
+      ],
+      [
+        2
+      ]
+    ],
+    "expected": [
+      "E_OVERFLOW",
+      3
+    ]
+  },
+  {
+    "id": "sign",
+    "task": "repair",
+    "prompt": "fn int sign int x return if < x 0 -1 1",
+    "goal": "Вернуть знак числа, включая ноль.",
+    "checks": [
+      [
+        [
+          -2147483648
+        ],
+        -1
+      ],
+      [
+        [
+          0
+        ],
+        0
+      ],
+      [
+        [
+          1
+        ],
+        1
+      ]
+    ]
+  },
+  {
+    "id": "discount",
+    "task": "repair",
+    "prompt": "fn int discount int price percent in and >= price 0 and >= percent 0 <= percent 100 return * div price 100 percent",
+    "goal": "Вычислить величину скидки с усечением результата. Избежать переполнения на всех допустимых входах.",
+    "checks": [
+      [
+        [
+          99,
+          50
+        ],
+        49
+      ],
+      [
+        [
+          2147483647,
+          100
+        ],
+        2147483647
+      ],
+      [
+        [
+          2147483647,
+          99
+        ],
+        2126008810
+      ],
+      [
+        [
+          1,
+          101
+        ],
+        "E_IN"
+      ]
+    ]
+  }
+]

@@ -1,0 +1,24 @@
+"""Operator roles shared by parsing, scalar typing and IR verification."""
+UNARY = set("not wide first second some len to_vec sum sort".split())
+BINARY = set("+ - * div mod min max < <= > >= == != and or pair at push concat zip".split())
+ARITHMETIC = {"+", "-", "*", "div", "mod", "min", "max"}
+ORDER = {"<", "<=", ">", ">="}
+EQUALITY = {"==", "!="}
+LOGICAL = {"not", "and", "or"}
+KEYWORDS = (UNARY | BINARY | set("""
+    use type fn in let assert return out test fails result int bool str range array
+    vec opt res if true false field bound fit fix none ok err match map filter find
+    fold repeat
+""".split()))
+TYPE_FORMS = {
+    "int": "", "bool": "", "str": "", "range": "nn", "array": "nt",
+    "vec": "t", "opt": "t", "pair": "tt", "res": "tt",
+}
+# e expression, t type, n integer token, v name, f function reference
+FORMS = {
+    **dict.fromkeys(UNARY, "e"), **dict.fromkeys(BINARY, "ee"),
+    "if": "eee", "field": "ve", "bound": "nnn", "fit": "nne", "fix": "ne",
+    "none": "t", "ok": "tte", "err": "tte",
+    "map": "fe", "filter": "fe", "find": "fe", "fold": "fee", "repeat": "fee",
+}
+MIN_INT, MAX_INT = -(2**31), 2**31 - 1

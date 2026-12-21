@@ -1,0 +1,29 @@
+fn main -> int
+b0(%0:int, %1:int):
+  %2:int = const 0 @38:39
+  %3:bool = == %1 %2 @33:35
+  branch %3 b1 b2
+b1():
+  jump b6(%3)
+b2():
+  %4:int = const -2147483648 @49:60
+  %5:bool = == %0 %4 @44:46
+  branch %5 b3 b4
+b3():
+  %6:int = const -1 @66:68
+  %7:bool = == %1 %6 @61:63
+  jump b5(%7)
+b4():
+  jump b5(%5)
+b5(%8:bool):
+  jump b6(%8)
+b6(%9:bool):
+  branch %9 b7 b8
+b7():
+  %10:int = const 0 @69:70
+  jump b9(%10)
+b8():
+  %11:int = div %0 %1 on_error E_DIV_ZERO|E_OVERFLOW @71:74
+  jump b9(%11)
+b9(%12:int):
+  return %12

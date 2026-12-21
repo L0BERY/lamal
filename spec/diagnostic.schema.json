@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Диагностика .p, версия 1",
+  "type": "object",
+  "required": [
+    "v",
+    "phase",
+    "code",
+    "file",
+    "line",
+    "col",
+    "start",
+    "end"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "phase": {
+      "type": "string"
+    },
+    "code": {
+      "type": "string"
+    },
+    "file": {
+      "type": "string"
+    },
+    "line": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "col": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "start": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "fn": {
+      "type": "string"
+    },
+    "exp": {},
+    "got": {},
+    "args": {
+      "type": "array"
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "hole": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "related": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "path": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "phase": {
+          "const": "lex"
+        },
+        "code": {
+          "enum": [
+            "E_UTF8",
+            "E_LEX"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "parse"
+        },
+        "code": {
+          "enum": [
+            "E_SYNTAX",
+            "E_DEPTH"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "check"
+        },
+        "code": {
+          "enum": [
+            "E_MODULE",
+            "E_IMPORT_CYCLE",
+            "E_DUP",
+            "E_UNKNOWN",
+            "E_SCOPE",
+            "E_REPEAT_TYPE",
+            "E_TYPE_CYCLE",
+            "E_FIELD",
+            "E_TYPE",
+            "E_ARITY",
+            "E_RANGE",
+            "E_LENGTH",
+            "E_LITERAL",
+            "E_FAIL_CODE",
+            "E_ENTRY",
+            "E_UNSUPPORTED"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "edit"
+        },
+        "code": {
+          "enum": [
+            "E_HOLE",
+            "E_PATCH"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "build"
+        },
+        "code": {
+          "enum": [
+            "E_BACKEND"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "input"
+        },
+        "code": {
+          "enum": [
+            "E_INPUT"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "run"
+        },
+        "code": {
+          "enum": [
+            "E_IN",
+            "E_ASSERT",
+            "E_OUT",
+            "E_OVERFLOW",
+            "E_DIV_ZERO",
+            "E_SIZE",
+            "E_COUNT",
+            "E_CALL_DEPTH"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "test"
+        },
+        "code": {
+          "enum": [
+            "E_TEST"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "verify"
+        },
+        "code": {
+          "enum": [
+            "E_COUNTEREXAMPLE",
+            "E_UNPROVED",
+            "E_VACUOUS"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "phase": {
+          "const": "tool"
+        },
+        "code": {
+          "enum": [
+            "E_USAGE",
+            "E_IO",
+            "E_RESOURCE",
+            "E_INTERNAL"
+          ]
+        }
+      }
+    }
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "code": {
+            "const": "E_HOLE"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "exp",
+          "hole",
+          "scope"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "code": {
+            "enum": [
+              "E_TYPE",
+              "E_ARITY",
+              "E_TEST"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "exp",
+          "got"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "code": {
+            "const": "E_COUNTEREXAMPLE"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "args"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "file": {
+            "const": ""
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "line": {
+            "const": 0
+          },
+          "col": {
+            "const": 0
+          },
+          "start": {
+            "const": 0
+          },
+          "end": {
+            "const": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "line": {
+            "minimum": 1
+          },
+          "col": {
+            "minimum": 1
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

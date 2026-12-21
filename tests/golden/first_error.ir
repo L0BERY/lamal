@@ -1,0 +1,8 @@
+fn main -> int
+b0(%0:int, %1:int):
+  %2:int = const 1 @33:34
+  %3:int = div %2 %0 on_error E_DIV_ZERO|E_OVERFLOW @29:32
+  %4:int = const 2 @41:42
+  %5:int = * %1 %4 on_error E_OVERFLOW @37:38
+  %6:int = + %3 %5 on_error E_OVERFLOW @27:28
+  return %6

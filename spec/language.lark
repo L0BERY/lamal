@@ -1,0 +1,58 @@
+// .p 1.0 draft. Lark, parser="lalr", lexer="basic".
+// UTF-8, границы лексем, квалифицированные имена и лимиты см. docs/language.md.
+// Ограничения на типы и на константы в test проверяются после разбора.
+start: use_decl* (record | function)+
+use_decl: "use" NAME
+record: "type" CLASS group+
+group: type NAME+
+function: "fn" type NAME group* pre? (binding | assertion)* ret post? test*
+pre: "in" expr
+binding: "let" type NAME expr
+assertion: "assert" expr
+ret: "return" expr
+post: "out" expr
+test: "test" expr* failure?
+failure: "fails" ERROR
+
+?type: "int" | "bool" | "str" | record_name
+     | "range" NUMBER NUMBER
+     | "array" NUMBER type | "vec" type | "opt" type
+     | "pair" type type | "res" type type
+
+?expr: NUMBER | STRING | "true" | "false" | NAME | "result" | "?"
+     | unary expr
+     | binary expr expr
+     | "if" expr expr expr
+     | "(" function_name expr* ")"                  -> call
+     | "(" record_name expr* ")"                    -> construct
+     | "field" NAME expr
+     | "bound" NUMBER NUMBER NUMBER
+     | "fit" NUMBER NUMBER expr
+     | "fix" NUMBER expr
+     | "[" "vec" type expr* "]"                     -> vector
+     | "[" "array" NUMBER type expr* "]"            -> array
+     | "none" type | "ok" type type expr | "err" type type expr
+     | "match" expr "some" type NAME expr "none" expr
+     | "match" expr "ok" type NAME expr "err" type NAME expr
+     | higher function_name expr
+     | "fold" function_name expr expr
+     | "repeat" function_name expr expr
+
+unary: "not" | "wide" | "first" | "second" | "some" | "len" | "to_vec" | "sum" | "sort"
+binary: "+" | "-" | "*" | "div" | "mod" | "min" | "max"
+      | "<" | "<=" | ">" | ">=" | "==" | "!=" | "and" | "or"
+      | "pair" | "at" | "push" | "concat" | "zip"
+higher: "map" | "filter" | "find"
+function_name: NAME | QNAME
+record_name: CLASS | QCLASS
+
+NAME: /[a-z][a-z0-9_]*/
+CLASS: /[A-Z][a-zA-Z0-9]*/
+QNAME.2: /[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*/
+QCLASS.2: /[a-z][a-z0-9_]*\.[A-Z][a-zA-Z0-9]*/
+ERROR.2: /E_[A-Z][A-Z0-9_]*/
+NUMBER: /0|-?[1-9][0-9]*/
+STRING: /"([^"\\\x00-\x1f]|\\["\\nrt])*"/
+
+%ignore /[ \t\n]+/
+%ignore /#[^\n]*/
