@@ -2,7 +2,7 @@
 
 [Language specification](language.md) · [Protocol](protocol.md) · [Test corpus](../spec/cases.json)
 
-**Project status** Steps 0–5 shipped in [0.1.0](release-0.1.md), steps 6–7 in [0.2.0](release-0.2.md), and steps 8–9 in [0.3.0](release-0.3.md). Step 10 covers formal contract verification. Run `./tools/ci.sh` from the project root to verify completed work.
+**Project status** Steps 0–5 shipped in [0.1.0](release-0.1.md), steps 6–7 in [0.2.0](release-0.2.md), and steps 8–9 in [0.3.0](release-0.3.md). The current patch is [0.3.1](release-0.3.md). Step 10 covers formal contract verification. Run `./tools/ci.sh` from the project root to verify completed work.
 
 ## 1. Architecture
 
@@ -34,7 +34,7 @@ The reference interpreter supports tests and counterexample replay. Normal build
 | `src/p/lexer.py`, `parser.py`, `syntax.py` | Tokens, source AST, node IDs and locations |
 | `src/p/format.py` | Canonical formatting with comments and comment-free model input |
 | `src/p/modules.py`, `resolve.py` | Dependency graph, symbol tables, references to declarations |
-| `src/p/types.py`, `check.py` | Structural types, nominal records, contracts, typed expressions, hole constraints |
+| `src/p/types.py`, `check.py`, `constraints.py` | Structural types, nominal records, contracts, typed expressions, hole constraints |
 | `src/p/reference.py` | Independent interpreter with explicit language bounds |
 | `src/p/ir/` | Control-flow graph construction, invariant checking, safe transformations |
 | `src/p/backend/c11.py` | Deterministic C identifiers, function emission, linker invocation |

@@ -1,10 +1,19 @@
 /* Schema-directed JSON. A reader consumes either stdin or one embedded test
    literal. An unsuccessful read can leave a partially built, owned value. */
+#include <signal.h>
+
+/* Failure paths borrow field names from static descriptors. */
+typedef struct InputPath {
+    const char *name;
+    size_t index;
+    struct InputPath *next;
+} InputPath;
+
 typedef struct {
     const unsigned char *source;
     int c;
     bool oom;
-    size_t bad;
+    InputPath *bad;
 } Reader;
 
 static void advance(Reader *r) {
@@ -13,7 +22,7 @@ static void advance(Reader *r) {
 }
 
 static Reader reader(const char *source) {
-    Reader r = {.source = (const unsigned char *)source, .bad = SIZE_MAX};
+    Reader r = {.source = (const unsigned char *)source};
     advance(&r);
     return r;
 }
@@ -111,6 +120,15 @@ static bool no_memory(Reader *r) {
     return false;
 }
 
+static bool invalid_at(Reader *r, const char *name, size_t index) {
+    if (r->oom || P_TEST) return false;
+    InputPath *part = malloc(sizeof(*part));
+    if (!part) return no_memory(r);
+    *part = (InputPath){name, index, r->bad};
+    r->bad = part;
+    return false;
+}
+
 static bool read_text(Reader *r, int type, Value *out) {
     if (!accept(r, '"')) return false;
     *out = object(type);
@@ -162,9 +180,43 @@ static bool read_list(Reader *r, int type, Value *out) {
         }
         xs->items[xs->len++] = scalar(0);
         int element = t->kind == K_PAIR && i ? t->b : t->a;
-        if (!read_value(r, element, &xs->items[i])) return false;
+        if (!read_value(r, element, &xs->items[i])) return invalid_at(r, NULL, i);
     }
     return t->kind == K_VEC || xs->len == limit;
+}
+
+/* Only out-of-order fields need buffering. Find the enclosing delimiter,
+   then let the ordinary typed reader validate every saved byte. */
+static bool save_field(Reader *r, char **saved) {
+    size_t capacity = 0, len = 0, depth = 0;
+    bool quoted = false, escaped = false;
+    for (;;) {
+        int c = r->c;
+        if (c == EOF || !c) return false;
+        if (quoted) {
+            if (escaped) escaped = false;
+            else if (c == '\\') escaped = true;
+            else if (c == '"') quoted = false;
+        } else if (!depth && (c == ',' || c == '}')) {
+            if (!len) return false;
+            (*saved)[len] = 0;
+            return true;
+        } else if (c == '"') quoted = true;
+        else if (c == '[' || c == '{') ++depth;
+        else if (c == ']' || c == '}') {
+            if (!depth) return false;
+            --depth;
+        }
+        if (len + 1 >= capacity) {
+            if (capacity > SIZE_MAX / 2) return no_memory(r);
+            capacity = capacity ? capacity * 2 : 32;
+            char *data = realloc(*saved, capacity);
+            if (!data) return no_memory(r);
+            *saved = data;
+        }
+        (*saved)[len++] = (char)c;
+        advance(r);
+    }
 }
 
 static bool read_record(Reader *r, int type, Value *out) {
@@ -172,25 +224,41 @@ static bool read_record(Reader *r, int type, Value *out) {
     if (!accept(r, '{')) return false;
     *out = sequence(type, t->count);
     if (!out->obj) return no_memory(r);
-    bool *seen = calloc(t->count, sizeof(bool));
-    if (!seen) return no_memory(r);
+    char **saved = calloc(t->count, sizeof(*saved));
+    if (!saved) return no_memory(r);
+    size_t next = 0;
     bool valid = true;
     for (size_t i = 0; i < t->count && valid; ++i) {
         Value key = scalar(0);
         valid = (!i || accept(r, ',')) && read_text(r, P_STRING, &key) && accept(r, ':');
-        size_t j = 0;
+        size_t j = next;
         if (valid) {
             while (j < t->count && strcmp(t->names[j], (char *)key.obj->data)) ++j;
-            valid = j < t->count && !seen[j];
+            valid = j < t->count && !saved[j];
         }
         release(key);
-        if (valid) {
-            seen[j] = true;
-            valid = read_value(r, t->fields[j], &out->obj->items[j]);
+        if (!valid) break;
+        if (j != next) {
+            valid = save_field(r, &saved[j]);
+            continue;
         }
+        do {
+            Reader field;
+            if (saved[next]) field = reader(saved[next]);
+            valid = read_value(saved[next] ? &field : r, t->fields[next], &out->obj->items[next]);
+            if (saved[next]) {
+                whitespace(&field);
+                valid = valid && field.c == EOF;
+                r->oom = field.oom;
+                r->bad = field.bad;
+            }
+            if (!valid) invalid_at(r, t->names[next], 0);
+            ++next;
+        } while (valid && next < t->count && saved[next]);
     }
-    free(seen);
-    return valid && accept(r, '}');
+    for (size_t i = 0; i < t->count; ++i) free(saved[i]);
+    free(saved);
+    return valid && next == t->count && accept(r, '}');
 }
 
 static bool read_variant(Reader *r, int type, Value *out) {
@@ -208,6 +276,8 @@ static bool read_variant(Reader *r, int type, Value *out) {
     whitespace(r);
     valid = empty ? word(r, "true") :
         read_value(r, left ? types[type].a : types[type].b, out->obj->items);
+    if (!valid && !empty)
+        return invalid_at(r, opt ? "some" : left ? "ok" : "err", 0);
     return valid && accept(r, '}');
 }
 
@@ -229,10 +299,9 @@ static bool read_value(Reader *r, int type, Value *out) {
 static bool read_args(Reader *r, Value *args, size_t count, const int *signature) {
     if (!accept(r, '[')) return false;
     for (size_t i = 0; i < count; ++i) {
-        r->bad = i;
-        if ((i && !accept(r, ',')) || !read_value(r, signature[i], &args[i])) return false;
+        if ((i && !accept(r, ',')) || !read_value(r, signature[i], &args[i]))
+            return invalid_at(r, NULL, i);
     }
-    r->bad = SIZE_MAX;
     if (!accept(r, ']')) return false;
     whitespace(r);
     return r->c == EOF && (r->source || !ferror(stdin));
@@ -284,6 +353,16 @@ static void print_value(FILE *stream, Value v, int type) {
     }
 }
 
+static int io_failure(void) {
+    fputs("{\"v\":1,\"phase\":\"tool\",\"code\":\"E_IO\",\"file\":\"\","
+          "\"line\":0,\"col\":0,\"start\":0,\"end\":0}\n", stderr);
+    return 70;
+}
+
+static int finish_output(void) {
+    return fflush(stdout) == EOF || ferror(stdout) ? io_failure() : 0;
+}
+
 static int report(Outcome result) {
     fprintf(stderr, "%s\n", result.diagnostic);
     return strcmp(result.code, "E_RESOURCE") ? 3 : 70;
@@ -300,23 +379,44 @@ static void print_outcome(Outcome result, int type) {
     }
 }
 
-static bool matches(Outcome got, Outcome expected, int type, const char *prefix) {
-    if (expected.code ? got.code && !strcmp(got.code, expected.code)
-                      : !got.code && equal(got.value, expected.value)) return true;
+static bool matches(Outcome got, Outcome expected) {
+    return expected.code ? got.code && !strcmp(got.code, expected.code)
+                         : !got.code && equal(got.value, expected.value);
+}
+
+static void mismatch(Outcome got, Outcome expected, int type, const char *prefix) {
     fputs(prefix, stderr);
     fputs(",\"exp\":", stderr);
     print_outcome(expected, type);
     fputs(",\"got\":", stderr);
     print_outcome(got, type);
     fputs("}\n", stderr);
-    return false;
 }
 #else
-static int input_failure(size_t bad) {
-    fputs("{\"v\":1,\"phase\":\"input\",\"code\":\"E_INPUT\",\"file\":\"\","
-          "\"line\":0,\"col\":0,\"start\":0,\"end\":0", stderr);
-    if (bad != SIZE_MAX) fprintf(stderr, ",\"path\":\"/%zu\"", bad);
-    fputs("}\n", stderr);
-    return 3;
+static int input_failure(Reader *r, const char *resource_error) {
+    int status = 3;
+    if (ferror(stdin)) status = io_failure();
+    else if (r->oom) {
+        fprintf(stderr, "%s\n", resource_error);
+        status = 70;
+    } else {
+        fputs("{\"v\":1,\"phase\":\"input\",\"code\":\"E_INPUT\",\"file\":\"\","
+              "\"line\":0,\"col\":0,\"start\":0,\"end\":0", stderr);
+        if (r->bad) {
+            fputs(",\"path\":\"", stderr);
+            for (InputPath *p = r->bad; p; p = p->next) {
+                if (p->name) fprintf(stderr, "/%s", p->name);
+                else fprintf(stderr, "/%zu", p->index);
+            }
+            fputc('"', stderr);
+        }
+        fputs("}\n", stderr);
+    }
+    while (r->bad) {
+        InputPath *next = r->bad->next;
+        free(r->bad);
+        r->bad = next;
+    }
+    return status;
 }
 #endif

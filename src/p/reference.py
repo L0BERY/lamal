@@ -6,34 +6,70 @@ from .check import construct
 
 
 def validate(value, kind, path):
-    """Validate a decoded JSON argument and canonicalize record field order."""
-    op = tag(kind)
-    if op in ("int", "range"):
-        lo, hi = (MIN_INT, MAX_INT) if op == "int" else kind.numbers
-        if type(value) is int and lo <= value <= hi:
-            return value
-    elif op == "bool" and type(value) is bool:
-        return value
-    elif op == "str" and valid_string(value):
-        return value
-    elif op in ("vec", "array", "pair") and isinstance(value, list):
-        length = {"vec": len(value), "pair": 2}.get(op)
-        if length is None:
-            length = kind.numbers[0]
-        if len(value) == length <= MAX_INT:
-            return [validate(v, kind.items[i if op == "pair" else 0], f"{path}/{i}")
-                    for i, v in enumerate(value)]
-    elif op == "record" and isinstance(value, dict) and value.keys() == set(kind.fields):
-        return {key: validate(value[key], t, f"{path}/{key}")
-                for key, t in zip(kind.fields, kind.items)}
-    elif op in ("opt", "res") and isinstance(value, dict) and len(value) == 1:
-        key, payload = next(iter(value.items()))
-        if op == "opt" and key == "none" and payload is True:
-            return value
-        keys = ("some",) if op == "opt" else ("ok", "err")
-        if key in keys:
-            return {key: validate(payload, kind.items[keys.index(key)], f"{path}/{key}")}
-    raise Diagnostic("E_INPUT", path=path)
+    """Canonicalize decoded values without recursing down record dependencies."""
+    result = [None]
+    pending = [(value, kind, path, result, 0)]
+    while pending:
+        v, t, where, parent, key = pending.pop()
+        op = tag(t)
+        if op in ("int", "range"):
+            lo, hi = (MIN_INT, MAX_INT) if op == "int" else t.numbers
+            if type(v) is int and lo <= v <= hi:
+                parent[key] = v
+                continue
+        elif (op == "bool" and type(v) is bool) or (op == "str" and valid_string(v)):
+            parent[key] = v
+            continue
+        elif op in ("vec", "array", "pair") and isinstance(v, list):
+            length = len(v)
+            if op == "array":
+                length = t.numbers[0]
+            elif op == "pair":
+                length = 2
+            if len(v) == length <= MAX_INT:
+                parent[key] = items = [None] * length
+                for i in reversed(range(length)):
+                    child = t.items[i if op == "pair" else 0]
+                    pending.append((v[i], child, f"{where}/{i}", items, i))
+                continue
+        elif op == "record" and isinstance(v, dict) and v.keys() == set(t.fields):
+            parent[key] = record = {}
+            for i in reversed(range(len(t.fields))):
+                name = t.fields[i]
+                pending.append((v[name], t.items[i], f"{where}/{name}", record, name))
+            continue
+        elif op in ("opt", "res") and isinstance(v, dict) and len(v) == 1:
+            name, payload = next(iter(v.items()))
+            if op == "opt" and name == "none" and payload is True:
+                parent[key] = v
+                continue
+            keys = ("some",) if op == "opt" else ("ok", "err")
+            if name in keys:
+                parent[key] = variant = {}
+                pending.append((payload, t.items[keys.index(name)], f"{where}/{name}", variant, name))
+                continue
+        raise Diagnostic("E_INPUT", path=where)
+    return result[0]
+
+
+def equal(left, right):
+    """Compare same-type values, including deeply nested records and variants."""
+    pending = [(left, right)]
+    while pending:
+        a, b = pending.pop()
+        if a is b:
+            continue
+        if isinstance(a, dict):
+            if a.keys() != b.keys():
+                return False
+            pending.extend((a[k], b[k]) for k in a)
+        elif isinstance(a, list):
+            if len(a) != len(b):
+                return False
+            pending.extend(zip(a, b))
+        elif a != b:
+            return False
+    return True
 
 
 def _iterate(expr, args):
@@ -131,8 +167,8 @@ def _eval(expr: Expr, env):
             value = q if op == "div" else x - q * y
         case "min": return min(x, y)
         case "max": return max(x, y)
-        case "==": return x == y
-        case "!=": return x != y
+        case "==": return equal(x, y)
+        case "!=": return not equal(x, y)
         case "<": return x < y
         case "<=": return x <= y
         case ">": return x > y

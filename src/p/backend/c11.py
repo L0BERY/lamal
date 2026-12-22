@@ -130,19 +130,19 @@ def signature(fn, types):
 
 def main(fn, entry, types):
     yield "int main(void) {"
+    yield "    signal(SIGPIPE, SIG_IGN);"
     yield f"    Value args[{max(1, len(fn.inputs))}] = {{0}};"
     yield "    Reader r = reader(NULL);"
     yield f"    bool valid = read_args(&r, args, {signature(fn, types)});"
     yield "    Outcome answer = {0};"
     yield f"    if (valid) answer = compute({entry}, args);"
     yield f"    for (size_t i = 0; i < {len(fn.inputs)}; ++i) release(args[i]);"
-    yield r'    if (r.oom) { fprintf(stderr, "%s\n", resource_error); return 70; }'
-    yield "    if (!valid) return input_failure(r.bad);"
+    yield "    if (!valid) return input_failure(&r, resource_error);"
     yield "    if (answer.code) return report(answer);"
     yield f"    print_value(stdout, answer.value, {types[fn.output]});"
     yield "    release(answer.value);"
     yield r"    putchar('\n');"
-    yield "    return 0;"
+    yield "    return finish_output();"
     yield "}"
 
 
@@ -168,15 +168,17 @@ def test_main(functions, ids, types, tests):
     yield "    int status = 0;"
     yield r'    if (!valid) { fprintf(stderr, "%s\n", resource_error); status = 70; }'
     yield '    else if (got.code && !strcmp(got.code, "E_RESOURCE")) status = report(got);'
-    yield "    else if (!matches(got, expected, type, prefix)) {"
+    yield "    else if (!matches(got, expected)) {"
     yield r'        printf("{\"passed\":%zu,\"failed\":1}\n", index);'
-    yield "        status = 2;"
+    yield "        status = finish_output();"
+    yield "        if (!status) { mismatch(got, expected, type, prefix); status = 2; }"
     yield "    }"
     yield "    release(got.value);"
     yield "    release(expected.value);"
     yield "    return status;"
     yield "}"
     yield "int main(void) {"
+    yield "    signal(SIGPIPE, SIG_IGN);"
     yield "    int status = 0;"
     for i, (name, test) in enumerate(tests):
         fn = functions[name]
@@ -188,7 +190,7 @@ def test_main(functions, ids, types, tests):
         yield f"                        {literal(test.args)}, {expected}, {prefix});"
         yield "    if (status) return status;"
     yield f'    puts("{{\\"passed\\":{len(tests)},\\"failed\\":0}}");'
-    yield "    return status;"
+    yield "    return finish_output();"
     yield "}"
 
 

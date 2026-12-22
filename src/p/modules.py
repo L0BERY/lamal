@@ -1,5 +1,5 @@
 """Dependency-first checking of immutable source snapshots within an editor session."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .check import bodies, signatures
@@ -11,7 +11,7 @@ from .syntax import Module, Node
 from .types import Program, Signature, spelling
 
 
-@dataclass
+@dataclass(frozen=True)
 class Unit:
     path: Path
     source: SourceFile
@@ -113,8 +113,14 @@ class Session:
             shape = tuple((dep, records.exported()) for dep, records in imported.items())
             if unit.exports is None or shape != unit.imported_types:
                 records = Records(unit.name, unit.tree, imported)
-                unit.exports = signatures(unit.tree, records)
-                unit.records, unit.imported_types = records, shape
+                # A previous Project may still be in use by the editor. Publish
+                # a new unit only after the entire interface has been checked.
+                updated = replace(unit, records=records, imported_types=shape,
+                                  exports=signatures(unit.tree, records))
+                units[unit.name] = updated
+                if self._parsed.get(unit.path) is unit:
+                    self._parsed[unit.path] = updated
+        root = units[root.name]
 
         functions = {}
         incomplete = []

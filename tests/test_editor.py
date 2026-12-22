@@ -144,3 +144,65 @@ fn int g int b return (f ?)"""
         self.assertEqual(json.loads(cli("test", self.src, status=2).stderr)["got"], {"error": "E_OUT"})
         self.src.write_bytes(cli("fill", draft, "--hole", "0", data=b"> x y").stdout)
         self.assertEqual(json.loads(cli("test", self.src).stdout)["passed"], 3)
+
+    def test_nested_constraints(self):
+        for expression, expected in [
+            ("== some ? none int", ["int"]),
+            ("== none int some ?", ["int"]),
+            ("== pair 1 ? pair ? false", ["bool", "int"]),
+            ("== if true some ? some ? some 0", ["int", "int"]),
+            ("== match none int some int n some ? none some ? some false", ["bool", "bool"]),
+            ("== first pair ? ? 0", ["int", None]),
+            ("== some pair ? ? some pair 1 true", ["int", "bool"]),
+            ("== push ? 1 [vec int]", ["vec int"]),
+            ('== concat ? "a" "b"', ["str"]),
+        ]:
+            with self.subTest(expression=expression):
+                holes = self.holes("fn bool f return " + expression)
+                self.assertEqual([h["exp"] for h in holes], expected)
+        holes = self.holes("fn bool f return == some ? some ?")
+        self.assertEqual([h.get("related") for h in holes], [[1], [0]])
+        holes = self.holes("fn bool f return == pair ? ? pair ? ?")
+        self.assertEqual([h.get("related") for h in holes], [[2], [3], [0], [1]])
+        holes = self.holes("fn opt array 2 int f return fix 2 ?")
+        self.assertEqual(holes[0]["exp"], "vec int")
+
+    def test_incompatible_partial_expressions(self):
+        for source in ("fn int f return some ?", "fn int f return first pair true ?",
+                       "fn bool f return == some ? 1", "fn int f return len pair ? 0",
+                       "fn int f return push ? 1", "fn int f return at ? 1",
+                       "fn bool f return == concat ? 3 0",
+                       "fn int id int x return x fn int f return map id ?"):
+            with self.subTest(source=source):
+                self.src.write_text(source)
+                with self.assertRaises(Diagnostic) as ctx:
+                    self.session.analyze(self.src)
+                self.assertEqual(ctx.exception.code, "E_TYPE")
+                DIAGNOSTIC.validate(ctx.exception.info)
+
+    def test_partial_fill_preserves_possible_completion(self):
+        original = b"fn bool f return == some ? ?"
+        self.src.write_bytes(original)
+        for args, data in [(("--hole", "1"), b"1"), (("--batch",), b'{"1":"1"}')]:
+            proc = cli("fill", self.src, *args, data=data, status=1)
+            self.assertEqual(proc.stdout, b"")
+            self.assertEqual(json.loads(proc.stderr)["code"], "E_TYPE")
+            self.assertEqual(self.src.read_bytes(), original)
+        valid = cli("fill", self.src, "--hole", "1", data=b"none int")
+        self.assertEqual(self.holes(valid.stdout.decode())[0]["exp"], "int")
+
+    def test_collection_constraints(self):
+        for body, expected in [
+            ("== map positive ? [array 1 bool true]", ["array 1 int"]),
+            ("== map positive ? [vec bool]", ["vec int"]),
+            ("== map positive map next ? [vec bool]", ["vec int"]),
+            ("== push ? ? [vec int]", ["vec int", "int"]),
+            ("== at push ? ? 0 some true", ["vec bool", "bool"]),
+            ("== zip push ? 1 push ? true [vec pair int bool]", ["vec int", "vec bool"]),
+            ("== [vec int] sort ?", ["vec int"]),
+            ("== at ? 0 some 1", [None]),  # Both array and vector are possible.
+        ]:
+            with self.subTest(body=body):
+                source = ("fn bool positive int x return > x 0 fn int next int x return + x 1 "
+                          "fn bool f return " + body)
+                self.assertEqual([h["exp"] for h in self.holes(source)], expected)

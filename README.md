@@ -1,6 +1,8 @@
 # A compiled language for code generation by language models
 
-**Version 0.3.0** compiles .p programs into native Linux executables. The [compiler](bin/p) supports all types in the draft specification, including records, variants, Unicode strings, vectors, and arrays. Functions have contracts and built-in tests. Typed holes and checked substitutions support local code generation.
+**Version 0.3.1** compiles .p programs into native Linux executables. The [compiler](bin/p) supports all types in the draft specification, including records, variants, Unicode strings, vectors, and arrays. Functions have contracts and built-in tests. Typed holes and checked substitutions support local code generation.
+
+[Patch 0.3.1](docs/release-0.3.md) improves type inference for nested holes, protects existing source files during builds, and reports the path to invalid JSON values. The language syntax and protocol version are unchanged.
 
 ## Quick start
 

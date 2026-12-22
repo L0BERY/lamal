@@ -1,6 +1,23 @@
-# .p compiler 0.3.0
+# .p compiler 0.3.1
 
 This release completes steps 8 and 9 of the [compiler plan](compiler.md). Builds use Python 3.12+ and GCC on Linux or WSL. The generator emits a standalone C11 translation unit. The executable reads one JSON array from stdin and requires only the system C library.
+
+## Changes in 0.3.1
+
+- `build` refuses to replace an existing `.p` file, including a module outside the import graph. The original file stays intact. The command reports `E_IO` and exits with code 70.
+- [Type constraints](../src/p/constraints.py) preserve known constructors and connect nested holes across comparisons, branches, projections and collection operations. Incompatible partial substitutions fail with `E_TYPE`.
+- Rechecking a module after a record schema changes preserves earlier project snapshots. The reference interpreter uses explicit stacks for input validation and structural comparison of deeply nested records.
+- Native programs validate record fields in declaration order, buffer fields that arrive early and report nested input paths. A failed read or write reports `E_IO` with exit code 70. This also covers writing a test summary.
+- The documentation check and the [optional tokenizer command](../bench/README.md) work again.
+
+### Nested hole example
+
+```p
+fn bool present
+return == some ? none int
+```
+
+The expected type of the hole is `int` in either operand order. In `== some ? some ?` both holes have `exp` set to `null` and each lists the other in `related`. In `== some ? ?`, filling the second hole with `1` is rejected because an option cannot equal an integer. A replacement of `none int` is valid and fixes the type of the remaining hole.
 
 ## An order across two modules
 
@@ -64,7 +81,7 @@ The [runtime](../runtime/values.h) stores composite values in immutable, referen
 - Input arguments, block parameters, projection results, and container elements own references. Copying an existing value into a new slot increments its reference count.
 - Return retains the reference until frame cleanup. The caller adopts it into its slot. Replacing an accumulator releases its previous value.
 - An intermediate `map` or `filter` buffer belongs to the current frame until the operation completes. Programs cannot mutate it or access partial results.
-- Failure releases all active frames. The [JSON wrapper](../runtime/json.h) also releases partially read arguments and test results. On invalid input, `path` may identify an argument, such as `/0`.
+- Failure releases all active frames. The [JSON wrapper](../runtime/json.h) also releases partially read arguments and test results. On invalid input, `path` can identify a nested value, such as `/0/1/count`. Shape errors may point to the enclosing container.
 
 ## Release checks
 

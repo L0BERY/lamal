@@ -37,7 +37,7 @@ The graph contains 12 tests. The last two commands return `16` and `120`. The na
 - The [loader](../src/p/modules.py) collects signatures before the [checker](../src/p/check.py) checks bodies, including conditions and arguments. Arity is checked before argument types. Direct and mutual calls are allowed, including in contracts.
 - The [IR](../src/p/ir/lower.py) contains qualified call targets. The [verifier](../src/p/ir/verify.py) checks them against the type table before C generation. `--emit ir` prints functions from the entire graph.
 - Arguments are evaluated left to right before the limit of 1024 active calls is checked, including the entry point. Attempting to create frame 1025 produces `E_CALL_DEPTH` at the callee name. Preconditions and postconditions share the same limit.
-- The [C11 backend](../src/p/backend/c11.py) stores continuation addresses and SSA values in heap-allocated frames sized by the largest SSA ID in the graph. The [reference interpreter](../src/p/reference.py) uses an explicit Python stack for suspended computations. Both restore locals and evaluate `out) after return. Nested failures retain their original module, location, and `fn` field.
+- The [C11 backend](../src/p/backend/c11.py) stores continuation addresses and SSA values in heap-allocated frames sized by the largest SSA ID in the graph. The [reference interpreter](../src/p/reference.py) uses an explicit Python stack for suspended computations. Both restore locals and evaluate `out` after return. Nested failures retain their original module, location, and `fn` field.
 
 ## Generating one expression
 

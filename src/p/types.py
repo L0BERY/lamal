@@ -33,7 +33,7 @@ class Compound:
             a, b = pending.pop()
             if a is b or (id(a), id(b)) in seen:
                 continue
-            if isinstance(a, str) or isinstance(b, str):
+            if not isinstance(a, Compound) or not isinstance(b, Compound):
                 if a != b:
                     return False
                 continue
@@ -48,7 +48,12 @@ class Compound:
         return spelling(self)
 
 
-Kind = str | Compound
+class Variable:
+    """Fresh type variable used only during checking of incomplete expressions."""
+    __slots__ = ()
+
+
+Kind = str | Compound | Variable
 
 
 def tag(kind):
@@ -56,6 +61,8 @@ def tag(kind):
 
 
 def spelling(kind, module=""):
+    if isinstance(kind, Variable):
+        return "?"
     if not isinstance(kind, Compound):
         return kind
     if kind.tag == "record":
@@ -92,8 +99,6 @@ class Expr:
     span: Span
     args: tuple["Expr", ...] = ()
     value: int | bool | Symbol | str | tuple[Symbol, ...] | None = None
-    # Present only in the editor, for a result of unresolved type.
-    variable: int | None = None
 
 
 @dataclass(frozen=True)

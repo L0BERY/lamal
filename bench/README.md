@@ -15,7 +15,7 @@ The first filter checks syntax, visible names, and arity. The second also substi
 ```sh
 python3 bench/prefix.py
 # Optional, when tiktoken is installed
-python3 bench/prefix.py --tokens
+python3 bench/prefix.py --encoding o200k_base
 ```
 
 | Unit | Early rejection by syntax | With types | Remaining pieces after rejection, syntax / types |

@@ -128,3 +128,32 @@ class Driver(unittest.TestCase):
     def test_usage(self):
         self.assertEqual(json.loads(self.invoke("check", status=64).stderr)["code"], "E_USAGE")
         self.assertEqual(json.loads(self.invoke("check", self.src, status=70).stderr)["code"], "E_IO")
+
+    def test_existing_unrelated_source_is_protected(self):
+        self.src.write_text("fn int main return 3")
+        other = self.root / "other.p"
+        original = b"fn int twice int a return + a a"
+        for flags in ((), ("--emit", "ir"), ("--emit", "c")):
+            with self.subTest(flags=flags):
+                other.write_bytes(original)
+                proc = self.invoke("build", self.src, *flags, "-o", other, status=70)
+                self.assertEqual(json.loads(proc.stderr)["code"], "E_IO")
+                self.assertEqual(other.read_bytes(), original)
+
+    @unittest.skipUnless(Path("/dev/full").exists(), "requires /dev/full")
+    def test_native_io_errors(self):
+        self.src.write_text("fn int main return 1 test 1")
+        self.invoke("build", self.src, "-o", self.exe)
+        with open("/dev/full", "wb") as stream:
+            for cmd in ([self.exe], [P, "test", self.src]):
+                proc = subprocess.run(cmd, input=b"[]", stdout=stream, stderr=subprocess.PIPE,
+                                      timeout=15)
+                self.assertEqual(proc.returncode, 70)
+                self.assertEqual(json.loads(proc.stderr)["code"], "E_IO")
+        fd = os.open(self.root, os.O_RDONLY)
+        try:
+            proc = subprocess.run([self.exe], stdin=fd, capture_output=True, timeout=5)
+        finally:
+            os.close(fd)
+        self.assertEqual(proc.returncode, 70)
+        self.assertEqual(json.loads(proc.stderr)["code"], "E_IO")

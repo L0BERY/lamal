@@ -120,9 +120,13 @@ def check(work):
                     b'{"label":"x","data":[true]}', b'{"label":"x","data":[1]}]']:
         data = b"[[" + json.dumps(first).encode() + b"," + partial
         require(run(exe, data), 3, "E_INPUT")
-    data = json.dumps([[first, {"label": "B", "data": [0]}]]).encode()
+    data = json.dumps([[first, {"data": [0], "label": "B"}]]).encode()
     a = first["label"] + "!"
     count = allocation_failures(exe, data, (0, None, [a, "B", a]))
+
+    # Validate cleanup while buffering a reordered field and building its error path.
+    invalid = json.dumps([[{"data": [0] * 20 + [True], "label": "B"}]]).encode()
+    count += allocation_failures(exe, invalid, (3, "E_INPUT"))
 
     tests = [(name, test) for name, f in project.functions.items() for test in f.tests]
     compile_native(exe, FAULTS + emit_graph(graph, tests=tests))

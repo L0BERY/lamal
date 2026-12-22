@@ -1,9 +1,17 @@
+from pathlib import Path
+import shlex
 import unittest
 
-from bench.prefix import Probe, byte_split, experiment
+from bench.prefix import Probe, arguments, byte_split, experiment
 
 
 class PrefixReplay(unittest.TestCase):
+    def test_documented_commands(self):
+        guide = Path(__file__).resolve().parents[1] / "bench" / "README.md"
+        commands = [shlex.split(line)[2:] for line in guide.read_text().splitlines()
+                    if line.startswith("python3 bench/prefix.py")]
+        self.assertEqual([arguments(args).encoding for args in commands], [None, "o200k_base"])
+
     def test_prefixes(self):
         checker = Probe("fn int twice int a return + a a fn bool main int x return ?")
         for example in (b"<", b"<=", b"<= (t", b"<= (twice x", b"<= (twice x) -", b"== 1 1"):

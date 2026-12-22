@@ -18,28 +18,28 @@ This is the draft of protocol version 1 for the [.p 1.0 specification](language.
 | `p fill FILE --batch` | Read a JSON object mapping hole IDs to expressions and validate all replacements against the same snapshot | Source |
 | `p build FILE --entry NAME -o PATH` | Create a native executable | Empty |
 | `p run FILE --entry NAME` | Build a temporary executable and forward the standard streams | One JSON result |
-| `p test FILE` | Build and run the built-in tests of all modules | An object with ` passed` and ` failed` counts |
+| `p test FILE` | Build and run the built-in tests of all modules | An object with `passed` and `failed` counts |
 | `p verify FILE` | Check supported proof obligations | Status objects per function |
 
-Without `--entry`, ` build` and ` run` select ` main` in the root module. A missing entry point produces ` E_ENTRY`. Other commands do not require ` main`. With ` build`, `--emit c` and `--emit ir` write the selected representation to ` PATH` instead of an executable. `-O0` and `-O2` must have identical observable behavior. The default is `-O0`. The build writes its output atomically after all checks succeed. The output path must not refer to any source file, including through a link.
+Without `--entry`, `build` and `run` select `main` in the root module. A missing entry point produces `E_ENTRY`. Other commands do not require `main`. With `build`, `--emit c` and `--emit ir` write the selected representation to `PATH` instead of an executable. `-O0` and `-O2` must have identical observable behavior. The default is `-O0`. The build writes its output atomically after all checks succeed. The output path must not refer to any source file, including through a link. The compiler protects existing `.p` files outside the loaded project as well.
 
-Exit codes are fixed. `0` means success, `1` a source or substitution error or a formatting mismatch, `2` a test mismatch, `3` an input or runtime error, `4` an unproved obligation, `64` invalid command arguments, and `70` a tool or environment failure. Reporting valid holes with ` holes` or leaving holes after ` fill` counts as success. Errors are reported on stderr. The test runner stops at the first mismatch and prints its count object even when it exits with code 2.
+Exit codes are fixed. `0` means success, `1` a source or substitution error or a formatting mismatch, `2` a test mismatch, `3` an input or runtime error, `4` an unproved obligation, `64` invalid command arguments, and `70` a tool or environment failure. Reporting valid holes with `holes` or leaving holes after `fill` counts as success. Errors are reported on stderr. The test runner stops at the first mismatch and prints its count object even when it exits with code 2.
 
 ## 2. Pure program input and output
 
-The native program reads exactly one UTF-8 JSON array from stdin and writes one JSON value followed by LF to stdout. Array positions correspond to entry-point parameters. A function without parameters takes `[]`. Trailing whitespace is allowed. Extra values, duplicate keys, shape or type mismatches, invalid strings, and out-of-range numbers produce ` E_INPUT` before execution. Validation proceeds left to right in signature order and in declaration order for record fields. Command-line arguments are not passed to the pure program.
+The native program reads exactly one UTF-8 JSON array from stdin and writes one JSON value followed by LF to stdout. Array positions correspond to entry-point parameters. A function without parameters takes `[]`. Trailing whitespace is allowed. Extra values, duplicate keys, shape or type mismatches, invalid strings, and out-of-range numbers produce `E_INPUT` before execution. Validation proceeds left to right in signature order and in declaration order for record fields. Command-line arguments are not passed to the pure program.
 
 | Type | JSON representation |
 |---|---|
-| `int`, ` range` | An integer literal without a fraction or exponent |
-| `bool`, ` str` | A Boolean or a string within the language's character set |
-| `array`, ` vec` | An array of elements. For ` array`, the length must match exactly |
+| `int`, `range` | An integer literal without a fraction or exponent |
+| `bool`, `str` | A Boolean or a string within the language's character set |
+| `array`, `vec` | An array of elements. For `array`, the length must match exactly |
 | `pair A B` | A two-element array |
 | Record | An object with exactly the declared fields. Input field order is unrestricted, and output follows declaration order |
 | `opt T` | `{"none":true}` or `{"some":value}` |
 | `res T E` | `{"ok":value}` or `{"err":value}` |
 
-Output is compact, with no whitespace outside strings, literal Unicode characters, and the five escape sequences supported by the source language. There is no `null` value. An ` err` value of type ` res` is a normal result and exits with code 0. On a runtime failure, stdout is empty.
+Output is compact, with no whitespace outside strings, literal Unicode characters, and the five escape sequences supported by the source language. There is no `null` value. An `err` value of type `res` is a normal result and exits with code 0. On a runtime failure, stdout is empty. Failed reads and writes report `E_IO` and exit with code 70. A write failure can leave partial output, which the caller must discard.
 
 ```sh
 p build examples/v1/order.p -o ./order
@@ -50,9 +50,9 @@ The expected output is `18`. The program computes costs of `27` and `5` and subt
 
 ## 3. Diagnostics
 
-The [JSON Schema](../spec/diagnostic.schema.json) defines the fields and valid code–phase combinations. Each diagnostic occupies one line, without color codes or host tracebacks. Key order is insignificant. Required fields include the version `v`, ` phase`, ` code`, the file path ` file` relative to the build root, ` line`, ` col`, and the half-open byte range `[start,end)` in the original UTF-8 source before CRLF normalization. Byte offsets start at zero. Lines and columns start at one. Columns count Unicode scalar values, with each tab counting as one. At EOF the range is empty. For an encoding error, the column follows the last valid character. An unlocated diagnostic has an empty ` file` and four zero location numbers.
+The [JSON Schema](../spec/diagnostic.schema.json) defines the fields and valid code–phase combinations. Each diagnostic occupies one line, without color codes or host tracebacks. Key order is insignificant. Required fields include the version `v`, `phase`, `code`, the file path `file` relative to the build root, `line`, `col`, and the half-open byte range `[start,end)` in the original UTF-8 source before CRLF normalization. Byte offsets start at zero. Lines and columns start at one. Columns count Unicode scalar values, with each tab counting as one. At EOF the range is empty. For an encoding error, the column follows the last valid character. An unlocated diagnostic has an empty `file` and four zero location numbers.
 
-For `bad.p` containing ` fn int f int x`, LF, ` return + x true`, and LF, the range points to ` true`.
+For `bad.p` containing `fn int f int x`, LF, `return + x true`, and LF, the range points to `true`.
 
 ```json
 {"v":1,"phase":"check","code":"E_TYPE","file":"bad.p","line":2,"col":12,"start":26,"end":30,"exp":"int","got":"bool"}
@@ -60,26 +60,26 @@ For `bad.p` containing ` fn int f int x`, LF, ` return + x true`, and LF, the ra
 
 | Phase | Codes and meaning |
 |---|---|
-| `lex` | ` E_UTF8` for encoding or BOM errors, ` E_LEX` for invalid characters, formats, or token boundaries |
-| `parse` | ` E_SYNTAX` for an unexpected token or EOF, ` E_DEPTH` for the tree depth limit |
-| `check` | ` E_MODULE`, ` E_IMPORT_CYCLE`, ` E_DUP`, ` E_UNKNOWN`, ` E_SCOPE`, ` E_REPEAT_TYPE`, ` E_TYPE_CYCLE`, ` E_FIELD` for declaration and name resolution errors |
-| `check` | ` E_TYPE`, ` E_ARITY`, ` E_RANGE`, ` E_LENGTH`, ` E_LITERAL`, ` E_FAIL_CODE`, ` E_ENTRY` for type, argument count, bounds, length, test literal, expected error code, or entry-point errors |
-| `check` | ` E_UNSUPPORTED` for a construct from a later language version. ` reason` gives the current subset version |
-| `edit` | ` E_HOLE` for a hole, ` E_PATCH` for an invalid replacement or unknown hole ID |
-| `build` | ` E_BACKEND` for code generation, C compilation, or linking errors |
-| `input` | ` E_INPUT`. When present, ` path` identifies the invalid argument, for example `/0/1/count` |
-| `run` | ` E_IN`, ` E_ASSERT`, ` E_OUT`, ` E_OVERFLOW`, ` E_DIV_ZERO`, ` E_SIZE`, ` E_COUNT`, ` E_CALL_DEPTH`. Only these codes are permitted in ` fails` |
-| `test` | ` E_TEST` for a mismatch. ` exp` and ` got` contain `{"value":…}` or `{"error":…}` |
-| `verify` | ` E_COUNTEREXAMPLE`, ` E_UNPROVED`, ` E_VACUOUS` for a counterexample, missing proof, or empty valid input domain |
-| `tool` | ` E_USAGE`, ` E_IO`, ` E_RESOURCE`, ` E_INTERNAL` for invocation, filesystem, resource, or internal errors |
+| `lex` | `E_UTF8` for encoding or BOM errors, `E_LEX` for invalid characters, formats, or token boundaries |
+| `parse` | `E_SYNTAX` for an unexpected token or EOF, `E_DEPTH` for the tree depth limit |
+| `check` | `E_MODULE`, `E_IMPORT_CYCLE`, `E_DUP`, `E_UNKNOWN`, `E_SCOPE`, `E_REPEAT_TYPE`, `E_TYPE_CYCLE`, `E_FIELD` for declaration and name resolution errors |
+| `check` | `E_TYPE`, `E_ARITY`, `E_RANGE`, `E_LENGTH`, `E_LITERAL`, `E_FAIL_CODE`, `E_ENTRY` for type, argument count, bounds, length, test literal, expected error code, or entry-point errors |
+| `check` | `E_UNSUPPORTED` for a construct from a later language version. `reason` gives the current subset version |
+| `edit` | `E_HOLE` for a hole, `E_PATCH` for an invalid replacement or unknown hole ID |
+| `build` | `E_BACKEND` for code generation, C compilation, or linking errors |
+| `input` | `E_INPUT`. When present, `path` identifies the invalid argument, for example `/0/1/count` |
+| `run` | `E_IN`, `E_ASSERT`, `E_OUT`, `E_OVERFLOW`, `E_DIV_ZERO`, `E_SIZE`, `E_COUNT`, `E_CALL_DEPTH`. Only these codes are permitted in `fails` |
+| `test` | `E_TEST` for a mismatch. `exp` and `got` contain `{"value":…}` or `{"error":…}` |
+| `verify` | `E_COUNTEREXAMPLE`, `E_UNPROVED`, `E_VACUOUS` for a counterexample, missing proof, or empty valid input domain |
+| `tool` | `E_USAGE`, `E_IO`, `E_RESOURCE`, `E_INTERNAL` for invocation, filesystem, resource, or internal errors |
 
-`E_TYPE` includes the expected and actual types in canonical form. ` E_ARITY` includes two counts. A failure while evaluating a condition points to the failing operation. A false condition points to ` in`, ` assert`, or ` out` itself. A test mismatch points to ` test`. A nested call retains the original failure location and, when available, the qualified function name in ` fn`.
+`E_TYPE` includes the expected and actual types in canonical form. In incomplete source, `?` can mark an unknown component of a type such as `opt ?`. `E_ARITY` includes two counts. A failure while evaluating a condition points to the failing operation. A false condition points to `in`, `assert`, or `out` itself. A test mismatch points to `test`. A nested call retains the original failure location and, when available, the qualified function name in `fn`.
 
-For reproducibility, modules are traversed depth first in `use` order. Each file is fully lexed and parsed when loaded. An edge back to an active vertex ends traversal with an error. Dependencies precede their importers, and each module is processed once. Declarations and types are checked first, followed by bodies and test data in source order, then the entry point. Within an expression, names and arity are checked before arguments, which are checked left to right. Only the first error is reported by default. In structurally valid source with holes, an independent static error takes precedence over the first ` E_HOLE`. Tests run in the same module and declaration order.
+For reproducibility, modules are traversed depth first in `use` order. Each file is fully lexed and parsed when loaded. An edge back to an active vertex ends traversal with an error. Dependencies precede their importers, and each module is processed once. Declarations and types are checked first, followed by bodies and test data in source order, then the entry point. Within an expression, names and arity are checked before arguments, which are checked left to right. Only the first error is reported by default. In structurally valid source with holes, an independent static error takes precedence over the first `E_HOLE`. Tests run in the same module and declaration order.
 
 ### Compact diagnostics for models
 
-For `check`, ` holes`, and ` fill`, `--compact` selects the compact projection of protocol 1. Each line is an array of the form `[code,file,start,end,exp,got]`. Missing values are represented by ` null`. For ` E_HOLE`, the last element is `[hole,scope,related]`; an independent hole has an empty ` related` array. Successful ` fill` output remains source text.
+For `check`, `holes`, and `fill`, `--compact` selects the compact projection of protocol 1. Each line is an array of the form `[code,file,start,end,exp,got]`. Missing values are represented by `null`. For `E_HOLE`, the last element is `[hole,scope,related]`; an independent hole has an empty `related` array. Successful `fill` output remains source text.
 
 ```json
 ["E_TYPE","bad.p",26,30,"int","bool"]
@@ -93,13 +93,13 @@ The client needs the same UTF-8 snapshot to recover line and column. The code de
 
 ## 4. Code generation interface
 
-`interface` returns an object with ` v`, ` module`, ` uses`, ` records`, and ` functions` in source order. ` uses` lists module names. Records contain ` name` and ` fields`; functions contain ` name`, ` args`, ` ret`, ` in`, and ` out`. Fields and parameters are pairs of strings containing the name and type. An absent contract is ` null` in the metadata. Contracts are serialized as canonical expressions. These metadata values are separate from program values.
+`interface` returns an object with `v`, `module`, `uses`, `records`, and `functions` in source order. `uses` lists module names. Records contain `name` and `fields`; functions contain `name`, `args`, `ret`, `in`, and `out`. Fields and parameters are pairs of strings containing the name and type. An absent contract is `null` in the metadata. Contracts are serialized as canonical expressions. These metadata values are separate from program values.
 
 ```json
 {"v":1,"module":"limits","uses":[],"records":[],"functions":[{"name":"clamp","args":[["x","int"],["lo","int"],["hi","int"]],"ret":"int","in":"<= lo hi","out":"== result if < x lo lo if > x hi hi x"}]}
 ```
 
-`holes` checks the dependency graph. Dependencies must be complete. It emits an ` E_HOLE` object for each hole in the root file, ordered by byte offset. In this mode these objects are stdout data. Hole IDs start at zero and apply to the current text version. ` scope` contains only visible values. Request signatures separately with ` interface`.
+`holes` checks the dependency graph. Dependencies must be complete. It emits an `E_HOLE` object for each hole in the root file, ordered by byte offset. In this mode these objects are stdout data. Hole IDs start at zero and apply to the current text version. `scope` contains only visible values. Request signatures separately with `interface`.
 
 For the following `choose.p`, the hole expects a Boolean condition.
 
@@ -112,21 +112,21 @@ return if ? x y
 {"v":1,"phase":"edit","code":"E_HOLE","file":"choose.p","line":2,"col":11,"start":32,"end":33,"hole":0,"exp":"bool","scope":{"x":"int","y":"int"}}
 ```
 
-If there is no unique expected type yet, `exp` is ` null`. ` related` lists other holes required to have the same type. The holes in `== ? ?` are related. The editor does not assume ` int` or reject a valid continuation on the basis of incomplete information.
+If there is no unique expected type yet, `exp` is `null`. `related` lists other holes required to have the same type. The holes in `== ? ?` and those in `== some ? some ?` are related. In `== some ? none int` the expected type is `int`. The editor does not assume `int` or reject a valid continuation on the basis of incomplete information.
 
-`fill` accepts exactly one expression without comments or new holes. It replaces only the selected `?` range in the original snapshot. Reparsing must preserve the tree outside that node. A shape mismatch produces ` E_PATCH`; an incorrect expression type produces ` E_TYPE`. Other holes may remain and are renumbered after replacement. The client must check that the snapshot is still current before applying the result. A successful substitution does not establish algorithmic correctness.
+`fill` accepts exactly one expression without comments or new holes. It replaces only the selected `?` range in the original snapshot. Reparsing must preserve the tree outside that node. A shape mismatch produces `E_PATCH`; an incorrect expression type produces `E_TYPE`. Other holes may remain and are renumbered after replacement. The client must check that the snapshot is still current before applying the result. A successful substitution does not establish algorithmic correctness.
 
-For generation, freeze the signature, contracts, and external tests. Give the model the interface and the source near the hole. After substitution, run `check`, ` test`, and hidden checks. If the decoder is accessible, constrain valid continuations by checking each candidate byte sequence against a temporary lexer and parser state. A candidate may contain part of an identifier, several tokens, or part of a UTF-8 character. Generation may end only after a complete expression. Defer a type constraint when its type is unknown.
+For generation, freeze the signature, contracts, and external tests. Give the model the interface and the source near the hole. After substitution, run `check`, `test`, and hidden checks. If the decoder is accessible, constrain valid continuations by checking each candidate byte sequence against a temporary lexer and parser state. A candidate may contain part of an identifier, several tokens, or part of a UTF-8 character. Generation may end only after a complete expression. Defer a type constraint when its type is unknown.
 
 ## 5. Formal verification
 
-The initial `verify` profile covers nonrecursive scalar code with ` int`, ` bool`, conditions, assertions, and acyclic calls within the profile. For each function, verification checks that the precondition is defined for all typed inputs, that at least one valid input exists, that execution cannot fail, that callee preconditions hold, and that the postcondition holds for valid inputs. Without ` out`, only execution safety and explicit assertions are checked.
+The initial `verify` profile covers nonrecursive scalar code with `int`, `bool`, conditions, assertions, and acyclic calls within the profile. For each function, verification checks that the precondition is defined for all typed inputs, that at least one valid input exists, that execution cannot fail, that callee preconditions hold, and that the postcondition holds for valid inputs. Without `out`, only execution safety and explicit assertions are checked.
 
 | Status | Meaning |
 |---|---|
 | `proved` | All obligations are proved and a valid input exists |
-| `counterexample` | An input was found and reproduced by the reference implementation. The diagnostic includes ` args` |
-| `vacuous` | The ` in` condition is false for every permitted parameter value |
-| `unknown` | Insufficient information, an unsupported operation, or an exhausted solver limit. ` reason` explains why |
+| `counterexample` | An input was found and reproduced by the reference implementation. The diagnostic includes `args` |
+| `vacuous` | The `in` condition is false for every permitted parameter value |
+| `unknown` | Insufficient information, an unsupported operation, or an exhausted solver limit. `reason` explains why |
 
-Statuses are returned on stdout with `v` and ` fn`; associated errors go to stderr. Exit code 0 requires every function to be ` proved`. Runtime checks remain in the executable regardless of status. Contract quality requires separate review. For example, ` out >= result lo` permits a function that always returns ` lo`.
+Statuses are returned on stdout with `v` and `fn`; associated errors go to stderr. Exit code 0 requires every function to be `proved`. Runtime checks remain in the executable regardless of status. Contract quality requires separate review. For example, `out >= result lo` permits a function that always returns `lo`.

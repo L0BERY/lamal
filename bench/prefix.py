@@ -143,10 +143,14 @@ def byte_split(text):
     return [bytes([byte]) for byte in text.encode()]
 
 
-if __name__ == "__main__":
+def arguments(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--encoding", help="Optional tiktoken encoding, for example o200k_base")
-    args = cli.parse_args()
+    return cli.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = arguments()
     split = byte_split
     if args.encoding:
         import tiktoken

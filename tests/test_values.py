@@ -262,3 +262,62 @@ class CompositeValues(ProjectTest):
             fn int step int x return if == x 0 0 sum (main [vec int - x 1])
         """)
         self.compare(path, "main", [([[1, 511, 2]], [0, 0, 0]), ([[0, 512]], "E_CALL_DEPTH")])
+
+    def test_record_cache_preserves_old_project(self):
+        dep = self.write("shapes", "type X int x")
+        path = self.write("app", "use shapes fn shapes.X main shapes.X t return t")
+        before = self.session.analyze(path)
+        dep.write_text("type X bool x")
+        after = self.session.analyze(path)
+        self.assertEqual(after.root.exports["main"].ret.items, ("bool",))
+        self.assertEqual(before.entry("main").result.kind.items, ("int",))
+        self.assertEqual(before.root.exports["main"].ret.items, ("int",))
+        self.assertEqual(execute(before.entry("main"), [{"x": 1}]), {"x": 1})
+        self.assertIs(after.entry("main"), self.session.analyze(path).entry("main"))
+
+    def test_deep_record_execution(self):
+        depth = 1200
+        declarations = "".join(f"type T{i} T{i+1} a\n" for i in range(depth))
+        path = self.write("deep", declarations + f"type T{depth} int value\n"
+                          "fn bool main T0 x y return == x y")
+        raw = b'{"a":' * depth + b'{"value":0}' + b'}' * depth
+        self.assertEqual(cli("run", path, data=b'[' + raw + b',' + raw + b']').stdout, b'true\n')
+        fn = self.session.analyze(path).entry("main")
+
+        def nested(value):
+            v = {"value": value}
+            for _ in range(depth):
+                v = {"a": v}
+            return v
+
+        self.assertTrue(execute(fn, [nested(0), nested(0)]))
+        self.assertFalse(execute(fn, [nested(0), nested(1)]))
+        with self.assertRaises(Diagnostic) as ctx:
+            execute(fn, [nested(True), nested(0)])
+        self.assertEqual(ctx.exception.info["path"], "/0" + "/a" * depth + "/value")
+
+    def test_input_path_in_schema_order(self):
+        path = self.write("paths", "type R int n bool flag fn int main vec R rows return 0")
+        for data, expected in [
+            (b'[[{"flag":1,"n":false}]]', "/0/0/n"),
+            (b'[[{"n":1,"flag":true},{"flag":0,"n":2}]]', "/0/1/flag"),
+        ]:
+            proc = cli("run", path, data=data, status=3)
+            self.assertEqual(json.loads(proc.stderr)["path"], expected)
+
+    def test_reordered_json_with_nested_values(self):
+        path = self.write("fields", """
+            type R int n opt res str bool payload vec int xs
+            fn R main R row return row
+        """)
+        exe = self.directory / "run"
+        cli("build", path, "-o", exe)
+        value = {"n": 2, "payload": {"some": {"ok": 'a"b\\c,}🙂'}}, "xs": [1, 2]}
+        reordered = {k: value[k] for k in reversed(value)}
+        for text in (canonical([reordered]), json.dumps([reordered], indent=2).encode()):
+            proc = subprocess.run([exe], input=text, capture_output=True, check=True, timeout=5)
+            self.assertEqual(proc.stdout, canonical(value))
+        reordered["payload"] = {"some": {"err": 1}}
+        proc = subprocess.run([exe], input=canonical([reordered]), capture_output=True, timeout=5)
+        self.assertEqual(proc.returncode, 3)
+        self.assertEqual(json.loads(proc.stderr)["path"], "/0/payload/some/err")

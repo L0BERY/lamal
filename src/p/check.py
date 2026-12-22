@@ -1,15 +1,12 @@
 """Static checking of declarations, expressions, contracts and examples."""
 import json
 
+from .constraints import Constraints, mismatch
 from .declarations import Records, groups, interval, number, size
 from .diagnostics import Diagnostic, RUN_CODES
 from .ops import ARITHMETIC, ORDER, LOGICAL, EQUALITY, HIGHER, SEQUENCES
 from .syntax import Module, Node
-from .types import Compound, Example, Expr, Program, Signature, Step, Symbol, spelling, tag
-
-
-def mismatch(node, expected, actual):
-    raise Diagnostic("E_TYPE", node.span, exp=str(expected), got=str(actual))
+from .types import Compound, Example, Expr, Program, Signature, Step, Symbol, Variable, tag
 
 
 def arity(node, actual, expected):
@@ -75,51 +72,6 @@ def constant(expr):
     return construct(expr.op, expr.kind, [constant(c) for c in expr.args])
 
 
-class Constraints:
-    """Holes whose types must agree share an equivalence class."""
-    def __init__(self, module):
-        self.module = module
-        self.parent = []
-        self.types = {}
-        self.holes = []
-
-    def root(self, i):
-        while i != self.parent[i]:
-            self.parent[i] = self.parent[self.parent[i]]
-            i = self.parent[i]
-        return i
-
-    def add(self, node, expected, scope):
-        i = len(self.parent)
-        self.parent.append(i)
-        self.types[i] = expected
-        self.holes.append((node.span, {k: spelling(v.kind, self.module) for k, v in scope.items()}))
-        return Expr("?", expected or "", node.span, value=i, variable=i)
-
-    def unify(self, a, b):
-        if a.kind or a.variable is None:
-            return a.kind or b.kind, None
-        left = self.root(a.variable)
-        if b.kind:
-            self.types[left] = b.kind
-            return b.kind, None
-        if b.variable is not None:
-            self.parent[self.root(b.variable)] = left
-        return "", left
-
-    def diagnostics(self):
-        linked = {}
-        for i in range(len(self.holes)):
-            linked.setdefault(self.root(i), []).append(i)
-        for i, (span, scope) in enumerate(self.holes):
-            root = self.root(i)
-            kind = self.types[root]
-            d = Diagnostic("E_HOLE", span, hole=i, exp=spelling(kind, self.module) or None, scope=scope)
-            if not kind and len(linked[root]) > 1:
-                d.info["related"] = [j for j in linked[root] if j != i]
-            yield d
-
-
 class Checker:
     def __init__(self, module, visible, constraints, records):
         self.module = module
@@ -152,9 +104,10 @@ class Checker:
         return (f"{module}.{name}" if module else name), sig
 
     def expression(self, node: Node, expected=None) -> Expr:
-        expr = self.infer(node, expected or None)
-        if expected and expr.kind and expr.kind != expected:
-            mismatch(expr, spelling(expected, self.module), spelling(expr.kind, self.module))
+        expected = self.constraints.head(expected)
+        expr = self.infer(node, expected)
+        if expected is not None:
+            self.constraints.unify(expr, expected, expr.kind)
         return expr
 
     def infer(self, node, expected):
@@ -195,10 +148,8 @@ class Checker:
             prefix = (self.expression(parts[0], "bool"),) if choice else ()
             want = expected if choice else None
             a = self.expression(parts[-2], want)
-            b = self.expression(parts[-1], want or a.kind or None)
-            shared, variable = self.constraints.unify(a, b)
-            return Expr(op, shared if choice else "bool", span, prefix + (a, b),
-                        variable=variable if choice else None)
+            b = self.expression(parts[-1], a.kind)
+            return Expr(op, a.kind if choice else "bool", span, prefix + (a, b))
         if op in {"bound", "fit"}:
             limits = interval(*parts[:2])
             if op == "bound":
@@ -208,22 +159,32 @@ class Checker:
                 return Expr("const", limits, span, value=n)
             return Expr(op, Compound("opt", (limits,)), span, (self.expression(parts[2], "int"),))
         if op == "wide":
-            x = self.operand(parts[0], {"range"})
+            x = self.expression(parts[0])
+            self.constraints.require(x, x.kind, {"range"})
             return Expr(op, "int", span, (x,))
         if op in {"first", "second", "field"}:
-            field = op == "field"
-            x = self.operand(parts[-1], {"record" if field else "pair"})
+            x = self.expression(parts[-1])
+            kind = self.constraints.head(x.kind)
             index = int(op == "second")
-            if x.kind and field:
-                if parts[0].text not in x.kind.fields:
+            if op == "field":
+                self.constraints.require(x, kind, {"record"})
+                if isinstance(kind, Variable):
+                    return Expr("project", Variable(), span, (x,), index)
+                if parts[0].text not in kind.fields:
                     raise Diagnostic("E_FIELD", parts[0].span, got=parts[0].text)
-                index = x.kind.fields.index(parts[0].text)
-            return Expr("project", x.kind.items[index] if x.kind else "", span, (x,), index)
+                index = kind.fields.index(parts[0].text)
+            elif isinstance(kind, Variable):
+                pair = Compound("pair", (Variable(), Variable()))
+                self.constraints.unify(x, pair, kind)
+                kind = pair
+            else:
+                self.constraints.require(x, kind, {"pair"})
+            return Expr("project", kind.items[index], span, (x,), index)
         if op in {"pair", "some"}:
             outer = "pair" if op == "pair" else "opt"
             hints = expected.items if tag(expected) == outer else [None] * len(parts)
             args = tuple(self.expression(n, t) for n, t in zip(parts, hints))
-            kind = Compound(outer, tuple(a.kind for a in args)) if all(a.kind for a in args) else ""
+            kind = Compound(outer, tuple(a.kind for a in args))
             return Expr(op, kind, span, args)
         if op == "none":
             return Expr(op, Compound("opt", (self.records.type(parts[0]),)), span)
@@ -245,12 +206,6 @@ class Checker:
             return self.iteration(node, expected)
         return self.collection(node, expected)
 
-    def operand(self, node, allowed, hint=None):
-        x = self.expression(node, hint)
-        if x.kind and tag(x.kind) not in allowed:
-            mismatch(x, "|".join(sorted(allowed)), x.kind)
-        return x
-
     def match(self, node, expected):
         parts = node.children
         option = node.tag == "some_match"
@@ -267,10 +222,8 @@ class Checker:
             return body
 
         a = arm(2, expected)
-        want = expected or a.kind
-        b = self.expression(parts[4], want) if option else arm(5, want)
-        result, variable = self.constraints.unify(a, b)
-        return Expr("match", result, node.span, (value, a, b), tuple(symbols), variable)
+        b = self.expression(parts[4], a.kind) if option else arm(5, a.kind)
+        return Expr("match", a.kind, node.span, (value, a, b), tuple(symbols))
 
     def iteration(self, node, expected):
         op = node.text
@@ -290,12 +243,11 @@ class Checker:
             hint = None
             if op == "map" and tag(expected) in SEQUENCES:
                 hint = Compound(expected.tag, (item,), expected.numbers)
-            xs = self.operand(parts[-1], SEQUENCES, hint)
-            if xs.kind and xs.kind.items[0] != item:
-                mismatch(xs, Compound(xs.kind.tag, (item,), xs.kind.numbers), xs.kind)
+            xs = self.expression(parts[-1], hint)
+            self.constraints.require(xs, xs.kind, SEQUENCES, item)
             args += (xs,)
             if op == "map":
-                result = Compound(xs.kind.tag, (sig.ret,), xs.kind.numbers) if xs.kind else ""
+                result = self.constraints.mapped(xs, xs.kind, item, sig.ret)
             elif op == "fold":
                 result = acc
             else:
@@ -306,43 +258,40 @@ class Checker:
         op, parts = node.text, node.children
         allowed = SEQUENCES
         hint = None
-        if op in {"len", "at", "concat"}:
+        if op in {"len", "at"}:
             allowed = SEQUENCES | {"str"}
-        if op in {"push", "concat", "fix"}:
-            allowed = {"vec", "str"} if op == "concat" else {"vec"}
-            if op != "fix" and tag(expected) in allowed:
-                hint = expected
-        if op == "to_vec":
+        elif op == "concat":
+            allowed = {"vec", "str"}
+        elif op in {"push", "fix"}:
+            allowed = {"vec"}
+        elif op == "to_vec":
             allowed = {"array"}
-        if op == "sort" and tag(expected) in SEQUENCES:
+        if op in {"push", "concat", "sort"} and tag(expected) in allowed:
             hint = expected
-        x = self.operand(parts[int(op == "fix")], allowed, hint)
-        kind = x.kind
-        item = "str" if kind == "str" else kind.items[0] if kind else ""
+        if op == "fix":
+            n = size(parts[0])
+        x = self.expression(parts[int(op == "fix")], hint)
+        item = self.constraints.require(x, x.kind, allowed, "int" if op in {"sum", "sort"} else None)
         args = (x,)
-        if op == "len":
+        if op in {"len", "sum"}:
             result = "int"
         elif op == "at":
             args += (self.expression(parts[1], "int"),)
-            result = Compound("opt", (item,)) if item else ""
+            result = Compound("opt", (item,))
         elif op in {"push", "concat"}:
-            y = self.expression(parts[1], item if op == "push" else kind)
-            args += (y,)
-            result = kind
+            args += (self.expression(parts[1], item if op == "push" else x.kind),)
+            result = x.kind
         elif op == "to_vec":
-            result = Compound("vec", (item,)) if item else ""
+            result = Compound("vec", (item,))
         elif op == "fix":
-            n = size(parts[0])
-            result = Compound("opt", (Compound("array", (item,), (n,)),)) if item else ""
+            result = Compound("opt", (Compound("array", (item,), (n,)),))
         elif op == "zip":
-            y = self.operand(parts[1], SEQUENCES)
+            y = self.expression(parts[1])
+            other = self.constraints.require(y, y.kind, SEQUENCES)
             args += (y,)
-            result = (Compound("vec", (Compound("pair", (item, y.kind.items[0])),))
-                      if item and y.kind else "")
-        elif op in {"sum", "sort"}:
-            if item and item != "int":
-                mismatch(x, Compound(kind.tag, ("int",), kind.numbers), kind)
-            result = "int" if op == "sum" else kind
+            result = Compound("vec", (Compound("pair", (item, other)),))
+        elif op == "sort":
+            result = x.kind
         else:
             raise Diagnostic("E_UNSUPPORTED", node.span, got=op, reason="0.3")
         return Expr(op, result, node.span, args)

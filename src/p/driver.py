@@ -68,8 +68,9 @@ def compile_c(code: str, output: Path, opt: str):
 
 def build(options, project, functions, entry):
     dest = options.o
-    if dest.exists() and any(dest.samefile(u.path) for u in project.units.values()):
-        raise Diagnostic("E_IO", reason="output aliases the source")
+    if dest.exists():
+        if dest.suffix == ".p" or any(dest.samefile(u.path) for u in project.units.values()):
+            raise Diagnostic("E_IO", reason="output would overwrite a source file")
     if dest.is_symlink() or (dest.exists() and not dest.is_file()):
         raise Diagnostic("E_IO", reason="output must be a regular file")
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
