@@ -1,5 +1,7 @@
 # lamal 0.4.0
 
+For the current development build, see [composite proofs](protocol.md#5-formal-verification) and [collection benchmarks](../bench/README.md#collections). The example below now uses recursion for `unknown` because the development build supports strings.
+
 This release adds contract verification for scalar functions and checked IR optimizations. The command is `./bin/lamal`. Source files use `.la`. Rename the root file and all imported files together when migrating from `.p`. The spelling of `use limits` stays the same. Builds protect existing source files with either extension.
 
 ## Prove a contract
@@ -42,7 +44,7 @@ printf '[5,0,9]\n' | ./bin/lamal run examples/verification/statuses.la --entry i
 | `safe` | `proved` | The precondition excludes both zero division and the overflowing quotient |
 | `incorrect` | `counterexample` | Returning the lower bound violates the exact result contract |
 | `empty` | `vacuous` | No input satisfies the precondition |
-| `size` | `unknown` | Strings are outside this proof profile |
+| `countdown` | `unknown` | Recursion is outside the proof profile |
 
 The [verifier](../src/lamal/verify.py) works on the typed source tree before optimization. It uses mathematical integers with a bounds check at each checked operation. Signed division uses the magnitude of the quotient and restores its sign. The remainder uses the mathematical quotient. The precondition itself must be defined on every typed input. Its truth then restricts the body. A callee's precondition is a caller obligation.
 

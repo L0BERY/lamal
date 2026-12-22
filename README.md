@@ -1,8 +1,8 @@
 # lamal
 
-**lamal 0.4.0** is a compiled language for program generation and local repair by language models. Write pure functions in `.la` files, specify contracts, and compile to native Linux executables. The [compiler](bin/lamal) includes typed holes, checked substitutions, a scalar contract verifier and an optimizing SSA pipeline.
+**lamal 0.5.0-dev** is a compiled language for program generation and local repair by language models. Write pure functions in `.la` files, specify contracts, and compile to native Linux executables. The [compiler](bin/lamal) includes typed holes, checked substitutions, a contract verifier for scalar and composite values and an optimizing SSA pipeline.
 
-See the [0.4 release guide](docs/release-0.4.md) for migration from `.p`, proof limits and optimization rules. Rename all source files in a project together. Imports keep the same names.
+The current development build adds [composite proofs](docs/protocol.md#5-formal-verification) and [native collection optimizations](bench/README.md#collections). See the [0.4 release guide](docs/release-0.4.md) for migration from `.p`, proof limits and optimization rules. Rename all source files in a project together. Imports keep the same names.
 
 ## Quick start
 
@@ -28,11 +28,12 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r tools/verify-requirements.txt
 ./bin/lamal verify examples/core/clamp.la
 ./bin/lamal verify examples/library/main.la
+./bin/lamal verify examples/verification/composite.la
 mkdir -p build
 ./bin/lamal build examples/library/main.la -O2 --report -o build/percent
 ```
 
-A successful proof covers all valid inputs within the supported scalar profile. `verify` reports a status per function. It replays counterexamples in the reference interpreter. Runtime contracts remain enabled at both optimization levels. The [library example](docs/libraries.md) also explains the proposed package design.
+A successful proof covers all valid inputs within the supported profile. For loops that need finite expansion, `verify` must establish that all reachable iterations fit the bound. `verify` reports a status per function. It replays counterexamples in the reference interpreter. Runtime contracts remain enabled at both optimization levels. The [library example](docs/libraries.md) also explains the proposed package design.
 
 ## Filling an expression
 
@@ -67,6 +68,7 @@ The function clamps `x` to the interval from `lo` to `hi`. The precondition excl
 |---|---|
 | [Guide 0.4](docs/release-0.4.md) | Formal verification, optimization, migration and build reports |
 | [Libraries](docs/libraries.md) | Local modules today and the proposed package system |
+| [Collection benchmark](bench/README.md#collections) | Native execution and JSON round trips against Rust and lamal 0.4.0 |
 | [Native benchmark](bench/README.md#native-execution) | Reproducible measurements with GCC and Rust |
 | [Guide 0.3](docs/release-0.3.md) | Composite values, collections, JSON validation, and memory management |
 | [Guide 0.2](docs/release-0.2.md) | Modules, calls, contracts, local generation, and tests |
@@ -85,7 +87,7 @@ The function clamps `x` to the interval from `lo` to `hi`. The precondition excl
 
 ## Checking the implementation
 
-The [CI script](tools/ci.sh) runs prototype tests, documentation checks, 61 specification cases, compiler tests, memory checks, native test runs, and the prefix experiment. GCC must support AddressSanitizer and UndefinedBehaviorSanitizer. If Lark, jsonschema or Z3 are missing, the script installs the test dependencies with pip into a temporary directory.
+The [CI script](tools/ci.sh) runs prototype tests, documentation checks, 61 specification cases, compiler tests, memory checks, [exhaustive proof comparisons](tools/check_proofs.py), native test runs, and the prefix experiment. GCC must support AddressSanitizer and UndefinedBehaviorSanitizer. If Lark, jsonschema or Z3 are missing, the script installs the test dependencies with pip into a temporary directory.
 
 ```sh
 ./tools/ci.sh

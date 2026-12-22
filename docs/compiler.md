@@ -2,7 +2,7 @@
 
 [Language specification](language.md) · [Protocol](protocol.md) · [Test corpus](../spec/cases.json)
 
-**Project status** Steps 0–5 shipped in [0.1.0](release-0.1.md), steps 6–7 in [0.2.0](release-0.2.md), and steps 8–9 in [0.3.0](release-0.3.md). Steps 10–11 ship in [0.4.0](release-0.4.md). See the [package proposal](libraries.md) for future library work. Run `./tools/ci.sh` from the project root to verify completed work.
+**Project status** Steps 0–5 shipped in [0.1.0](release-0.1.md), steps 6–7 in [0.2.0](release-0.2.md), and steps 8–9 in [0.3.0](release-0.3.md). Steps 10–11 shipped in [0.4.0](release-0.4.md). The 0.5.0 development build extends [contract verification](protocol.md#5-formal-verification) and specializes [collection operations](../bench/README.md#collections). See the [package proposal](libraries.md) for future library work. Run `./tools/ci.sh` from the project root to verify completed work.
 
 ## 1. Architecture
 
@@ -50,6 +50,16 @@ The reference interpreter supports tests and counterexample replay. Normal build
 - After name resolution, every reference contains a declaration ID. After type checking, every complete expression has one `TypeId`. Unknown types and `?` are forbidden at the IR boundary.
 - Each IR instruction has a type, source range, and failure flag. Each value has exactly one definition. A potentially failing computation has an explicit error exit that optimizations must preserve.
 - Errors are represented as data inside the runtime. Only the outer wrapper prints JSON and terminates the process, allowing multiple tests and nested-call diagnostics.
+
+### Native collections in 0.5.0-dev
+
+At `-O2`, the C runtime stores `vec int` and `array N int` elements in contiguous `int32_t` buffers. Container ownership stays with the enclosing object. The JSON reader fills those buffers directly. The generic representation remains available at `-O0` for differential testing.
+
+The [loop emitter](../src/lamal/backend/loops.py) counts uses across the entire SSA graph, including edge arguments and returns. Within one basic block it combines adjacent `map` and `filter` producers with a final `len`, `sum` or `fold`. Every intermediate must have exactly one use and every callback must be eligible for a direct scalar call. The transformation happens during C emission, so `--emit ir` still shows each operation.
+
+Eager error order is part of the language. When a downstream stage fails, the loop remembers its first error and continues all earlier stages. A later input can expose a failure in an earlier stage, which then takes priority. The logical depth check applies before the first callback on nonempty input. A sum checks every prefix for signed overflow.
+
+Sorting retains an immutable input and operates on a fresh copy. The packed implementation uses comparison sorting below 256 elements, counting sort for a span of at most 65,536 values that fits within the element count, and four stable byte passes otherwise. The final pass flips the sign bit for signed ordering.
 
 ## 2. Release sequence
 

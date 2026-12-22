@@ -21,13 +21,16 @@ PY
 ./bin/lamal verify examples/library/main.la
 ./bin/lamal test examples/library/main.la -O2
 ./bin/lamal test examples/verification/statuses.la -O2
-for sample in bench/native/*.la; do
+./bin/lamal verify examples/verification/composite.la
+./bin/lamal test examples/verification/composite.la -O2
+for sample in bench/native/*.la bench/collections/*.la; do
     ./bin/lamal test "$sample" -O2
 done
 python3 -m unittest discover -s experiment -v
 python3 tools/check_spec.py --core --compiler ./bin/lamal --release 0.4
 python3 -m unittest discover -s tests -v
 python3 tools/check_memory.py
+python3 tools/check_proofs.py
 ./bin/lamal build examples/core/clamp.la --entry clamp -O2 -o "$work/clamp"
 answer=$(printf '[17,0,9]\n' | env -i "$work/clamp")
 test "$answer" = 9

@@ -14,6 +14,6 @@ in false
 return 0
 test fails E_IN
 
-fn int size str text
-return len text
-test "lamal" 5
+fn int countdown int n
+return if <= n 0 0 (countdown - n 1)
+test 5 0

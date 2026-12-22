@@ -1,0 +1,26 @@
+type Quote range 0 100 price units
+
+fn int cost Quote q
+return * wide field price q wide field units q
+out and >= result 0 <= result 10000
+test (Quote bound 0 100 8 bound 0 100 3) 24
+
+fn int total vec Quote cart
+in <= len cart 4
+return sum map cost cart
+out and >= result 0 <= result 40000
+test [vec Quote] 0
+test [vec Quote (Quote bound 0 100 2 bound 0 100 9)] 18
+
+fn int pick vec int xs int i
+in and >= i 0 < i len xs
+return match at xs i some int n n none div 1 0
+out == some result at xs i
+test [vec int 8 9] 1 9
+test [vec int] 0 fails E_IN
+
+fn res int str checked opt pair int bool item
+return match item some pair int bool p if second p ok int str first p err int str "off" none err int str "missing"
+out match result ok int n == item some pair n true err str msg > len msg 0
+test some pair 5 true ok int str 5
+test none pair int bool err int str "missing"

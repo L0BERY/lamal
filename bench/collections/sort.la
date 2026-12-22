@@ -1,0 +1,5 @@
+fn int main vec int xs
+let vec int ordered sort xs
+return match at ordered div len xs 2 some int n n none 0
+test [vec int 4 3 -8 2] 3
+test [vec int] 0

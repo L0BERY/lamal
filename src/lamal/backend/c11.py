@@ -1,6 +1,7 @@
 """Emit standalone C11 for a verified graph with an explicit bounded call stack."""
 import json
 
+from .loops import fused, pipelines, use_counts
 from .instructions import call, instruction, leaf_failure, local, string, var
 from ..diagnostics import Diagnostic, ROOT
 from ..ir import Branch, Function, Jump, Return
@@ -129,10 +130,16 @@ def kernel(functions, ids, types, width, fast):
     resumes = []
     for name, fn in functions.items():
         prefix = f"f{ids[name]}_b"
+        uses = use_counts(fn) if fast else None
         for index, block in enumerate(fn.blocks):
             yield f"{prefix}{index}:"
-            for ins in block.instructions:
-                if ins.callee:
+            groups = (pipelines(block.instructions, uses, direct) if fast
+                      else ([ins] for ins in block.instructions))
+            for group in groups:
+                ins = group[0]
+                if len(group) > 1:
+                    lines = fused(group, name, ids)
+                elif ins.callee:
                     params = functions[ins.callee].blocks[0].params
                     if ins.callee not in direct:
                         resumes.append(site)
@@ -254,7 +261,7 @@ def emit_graph(functions, entry=None, tests=None, *, fast=False):
     runtime = ROOT / "runtime"
     wrapper = (main(functions[entry], ids[entry], types) if tests is None
                else test_main(functions, ids, types, tests))
-    return "\n".join([f"#define P_TEST {int(tests is not None)}",
+    return "\n".join([f"#define P_TEST {int(tests is not None)}", f"#define P_FAST {int(fast)}",
                       (runtime / "values.h").read_text(encoding="utf-8"),
                       *descriptors(types), (runtime / "json.h").read_text(encoding="utf-8"),
                       *kernel(functions, ids, types, width, fast), *wrapper, ""])

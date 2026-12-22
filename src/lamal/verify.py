@@ -1,20 +1,14 @@
-"""Contract checking for the nonrecursive int/bool profile. Only verify needs Z3."""
+"""Contract checking for nonrecursive functions. Only verify needs Z3."""
 from dataclasses import dataclass
 from time import monotonic
 
 from .diagnostics import Diagnostic
-from .ops import MAX_INT, MIN_INT
+from .ops import HIGHER, MAX_INT
 from .reference import execute
+from .symbolic import Unproved, Values, bounded, data, field, left, payload, size, z3
 from .types import CALL_LIMIT
 
-try:
-    import z3
-except (ImportError, OSError):
-    z3 = None
-
-
-class Unproved(Exception):
-    """The program or analysis exceeded the current proof profile."""
+UNROLL_LIMIT = 32
 
 
 @dataclass(frozen=True)
@@ -31,10 +25,6 @@ class Result:
         return data
 
 
-def bounded(value):
-    return z3.And(value >= MIN_INT, value <= MAX_INT)
-
-
 class Proof:
     def __init__(self, root, functions, timeout_ms, node_limit):
         self.root = root
@@ -45,16 +35,20 @@ class Proof:
         self.domain = z3.BoolVal(True)
         self.args = []
         self.bounds = []
+        self.values = Values(self.visit)
+        self.incomplete = []
+        self.allocations = []
         for param in root.params:
-            name = f"arg{param.uid}"
-            if param.kind == "int":
-                value = z3.Int(name)
-                self.bounds.append(bounded(value))
-            elif param.kind == "bool":
-                value = z3.Bool(name)
-            else:
-                raise Unproved(f"unsupported parameter type: {param.kind}")
+            value = z3.Const(f"arg{param.uid}", self.values.sort(param.kind))
+            self.bounds.append(self.values.valid(param.kind, value))
             self.args.append(value)
+
+    def visit(self):
+        self.remaining -= 1
+        if self.remaining < 0:
+            raise Unproved("symbolic expression limit")
+        if monotonic() >= self.deadline:
+            raise Unproved("timeout")
 
     def fail_if(self, condition, path, code, span, name):
         # The union covers all unsafe inputs. For any one input, the first
@@ -62,30 +56,20 @@ class Proof:
         self.failures.append((z3.And(path, condition), code, span, name))
 
     def expression(self, expr, env, path, name):
-        self.remaining -= 1
-        if self.remaining < 0:
-            raise Unproved("symbolic expression limit")
-        if monotonic() >= self.deadline:
-            raise Unproved("timeout")
-        if expr.kind not in ("int", "bool"):
-            raise Unproved(f"unsupported type: {expr.kind}")
-        op = expr.op
+        self.visit()
+        op, kind = expr.op, expr.kind
         if op == "const":
-            return z3.BoolVal(expr.value) if expr.kind == "bool" else z3.IntVal(expr.value)
+            if kind == "str":
+                return self.values.literal(kind, list(map(ord, expr.value)))
+            return z3.BoolVal(expr.value) if kind == "bool" else z3.IntVal(expr.value)
         if op == "ref":
             return env[expr.value.uid]
-        if op == "call":
-            args = []
-            for child in expr.args:
-                args.append((yield from self.expression(child, env, path, name)))
-            return (yield expr, args, path)
-        if op not in {"+", "-", "*", "div", "mod", "min", "max", "==", "!=", "<",
-                      ">", "<=", ">=", "not", "if", "and", "or"}:
-            raise Unproved(f"unsupported operator: {op}")
-        x = yield from self.expression(expr.args[0], env, path, name)
-        if op == "not":
-            return z3.Not(x)
-        if op in ("if", "and", "or"):
+        if op in ("if", "and", "or", "match"):
+            x = yield from self.expression(expr.args[0], env, path, name)
+            if op == "match":
+                for i, binding in enumerate(expr.value):
+                    env[binding.uid] = payload(x, i)
+                x = left(x)
             when = z3.Not(x) if op == "or" else x
             y = yield from self.expression(expr.args[1], env, z3.And(path, when), name)
             if op == "and":
@@ -95,10 +79,62 @@ class Proof:
             other = yield from self.expression(expr.args[2], env, z3.And(path, z3.Not(x)), name)
             return z3.If(x, y, other)
 
-        y = yield from self.expression(expr.args[1], env, path, name)
+        args = []
+        for child in expr.args:
+            args.append((yield from self.expression(child, env, path, name)))
+        if op == "call":
+            return (yield expr, args, path)
+        if op in HIGHER or op in ("sum", "sort"):
+            return (yield from self.iteration(expr, args, path, name))
+        if op in ("vec", "array"):
+            return self.values.literal(kind, args)
+        if op in ("pair", "record"):
+            return self.values.sort(kind).product(*args)
+        if op in ("some", "none", "ok", "err"):
+            return self.values.sort(kind).constructor(int(op in ("none", "err")))(*args)
+
+        x = args[0]
+        if op == "project":
+            return field(x, expr.value)
+        if op in ("wide", "to_vec"):
+            return x
+        if op in ("fit", "fix", "at"):
+            option = self.values.sort(kind)
+            if op == "fit":
+                test, value = bounded(x, *kind.items[0].numbers), x
+            elif op == "fix":
+                test, value = size(x) == kind.items[0].numbers[0], x
+            else:
+                i = args[1]
+                test, value = z3.And(i >= 0, i < size(x)), data(x)[i]
+                if expr.args[0].kind == "str":
+                    value = self.values.literal("str", [value])
+            return z3.If(test, option.left(value), option.constructor(1)())
+        if op == "len":
+            return size(x)
+        if op == "not":
+            return z3.Not(x)
+
+        y = args[1]
+        if op in ("==", "!="):
+            same = self.values.equal(expr.args[0].kind, x, y)
+            return same if op == "==" else z3.Not(same)
+        if op in ("push", "concat", "zip"):
+            seq = self.values.sort(kind)
+            i = z3.FreshInt()
+            if op == "zip":
+                n = z3.If(size(x) < size(y), size(x), size(y))
+                self.allocations.append((path, n))
+                pair = self.values.sort(kind.items[0]).product(data(x)[i], data(y)[i])
+                return seq.sequence(n, z3.Lambda(i, pair))
+            n = size(x) + (1 if op == "push" else size(y))
+            self.fail_if(n > MAX_INT, path, "E_SIZE", expr.span, name)
+            self.allocations.append((path, n))
+            items = (z3.Store(data(x), size(x), y) if op == "push" else
+                     z3.Lambda(i, z3.If(i < size(x), data(x)[i], data(y)[i - size(x)])))
+            return seq.sequence(n, items)
+
         match op:
-            case "==": return x == y
-            case "!=": return x != y
             case "<": return x < y
             case "<=": return x <= y
             case ">": return x > y
@@ -116,8 +152,85 @@ class Proof:
                     # The intermediate quotient may exceed int32.
                     return x - quotient * y
                 result = quotient
+            case _: raise Unproved(f"unsupported operator: {op}")
         self.fail_if(z3.Not(bounded(result)), path, "E_OVERFLOW", expr.span, name)
         return result
+
+    def iterations(self, path, n):
+        """Use a finite expansion only when it covers the entire reachable domain."""
+        n = z3.simplify(n)
+        if z3.is_int_value(n):
+            if n.as_long() <= UNROLL_LIMIT:
+                return max(0, n.as_long())
+        else:
+            for limit in (4, 12, UNROLL_LIMIT):
+                if self.model(z3.And(path, n > limit)) is None:
+                    return limit
+        # A small witness can still disprove safety. Exclude truncated executions
+        # from replay and require an independent coverage proof before success.
+        self.incomplete.append(z3.And(path, n > 4))
+        return 4
+
+    def iteration(self, expr, args, path, name):
+        op, kind = expr.op, expr.kind
+        if op == "repeat":
+            n, acc = args
+            self.fail_if(n < 0, path, "E_COUNT", expr.span, name)
+        else:
+            xs = args[-1]
+            n = size(xs)
+            if op == "map":
+                # Map has no loop-carried state. A free index witnesses a bad
+                # callback, while the result binds that index for all elements.
+                i = z3.FreshInt()
+                self.allocations.append((path, n))
+                result = yield expr, [data(xs)[i]], z3.And(path, i >= 0, i < n)
+                return self.values.sort(kind).sequence(n, z3.Lambda(i, result))
+            if op == "fold":
+                acc = args[0]
+            elif op == "sum":
+                acc = z3.IntVal(0)
+            elif op == "find":
+                acc = self.values.sort(kind).constructor(1)()
+            else:
+                items = self.values.empty_data(kind)
+                count = z3.IntVal(0)
+        for i in range(self.iterations(path, n)):
+            self.visit()
+            active = i < n
+            if op == "repeat":
+                inputs = [acc]
+            else:
+                item = data(xs)[i]
+                if op == "sum":
+                    acc = z3.If(active, acc + item, acc)
+                    self.fail_if(z3.Not(bounded(acc)), path, "E_OVERFLOW", expr.span, name)
+                    continue
+                if op == "sort":
+                    # Insert the next element into the sorted prefix.
+                    previous = items
+                    for j in range(i):
+                        self.visit()
+                        old = items[j]
+                        items = z3.Store(items, j, z3.If(old <= item, old, item))
+                        item = z3.If(old <= item, item, old)
+                    items = z3.If(active, z3.Store(items, i, item), previous)
+                    continue
+                if op == "find":
+                    active = z3.And(active, z3.Not(left(acc)))
+                inputs = [acc, item] if op == "fold" else [item]
+            result = yield expr, inputs, z3.And(path, active)
+            if op in ("fold", "repeat"):
+                acc = z3.If(active, result, acc)
+            elif op == "find":
+                acc = z3.If(z3.And(active, result), self.values.sort(kind).left(item), acc)
+            else:
+                keep = z3.And(active, result)
+                items = z3.If(keep, z3.Store(items, count, item), items)
+                count = z3.If(keep, count + 1, count)
+        if op in ("filter", "sort"):
+            return self.values.sort(kind).sequence(count if op == "filter" else n, items)
+        return acc
 
     def frame(self, fn, args, path, *, entry=False):
         env = {s.uid: v for s, v in zip(fn.params, args, strict=True)}
@@ -149,7 +262,7 @@ class Proof:
                 raise Unproved(f"recursive call: {call.value}")
             if len(stack) == CALL_LIMIT:
                 self.fail_if(True, path, "E_CALL_DEPTH", call.span, fn.qualified)
-                value = z3.BoolVal(False) if call.kind == "bool" else z3.IntVal(0)
+                value = z3.FreshConst(self.values.sort(self.functions[call.value].result.kind))
                 continue
             callee = self.functions[call.value]
             active.add(call.value)
@@ -168,11 +281,19 @@ class Proof:
             raise Unproved(solver.reason_unknown())
         return solver.model() if answer == z3.sat else None
 
-    def replay(self, model):
-        values = [model.eval(a, model_completion=True) for a in self.args]
-        args = [z3.is_true(v) if z3.is_bool(v) else v.as_long() for v in values]
-        violation = next(((code, span, name) for cond, code, span, name in self.failures
-                          if z3.is_true(model.eval(cond, model_completion=True))), None)
+    def replay(self, model, indicators):
+        args = [self.values.decode(model, p.kind, a)
+                for p, a in zip(self.root.params, self.args, strict=True)]
+        # Small arguments can still grow exponentially through concatenation.
+        budget = 1_000_000
+        for path, length in self.allocations:
+            n = model.eval(z3.If(path, length, 0), model_completion=True)
+            if not z3.is_int_value(n) or not 0 <= n.as_long() <= budget:
+                raise Unproved("intermediate collection exceeds replay limit")
+            budget -= n.as_long()
+        violation = next(((code, span, name)
+                          for flag, (_, code, span, name) in zip(indicators, self.failures, strict=True)
+                          if z3.is_true(model.eval(flag))), None)
         try:
             execute(self.root, args, self.functions)
         except Diagnostic as exc:
@@ -185,10 +306,17 @@ class Proof:
 
     def check(self):
         self.translate()
+        incomplete = z3.Or(False, *self.incomplete)
         if self.failures:
-            failure = self.model(z3.Or(*(item[0] for item in self.failures)))
+            # A quantified predicate may remain symbolic under model.eval.
+            # Name each violation so replay can identify the first true one.
+            flags = [z3.FreshBool() for _ in self.failures]
+            links = [f == item[0] for f, item in zip(flags, self.failures, strict=True)]
+            failure = self.model(z3.And(z3.Not(incomplete), z3.Or(*flags), *links))
             if failure is not None:
-                return self.replay(failure)
+                return self.replay(failure, flags)
+        if self.incomplete and self.model(incomplete) is not None:
+            raise Unproved(f"iteration bound exceeds {UNROLL_LIMIT}")
         if not z3.is_true(self.domain) and self.model(self.domain) is None:
             return Result("vacuous", Diagnostic("E_VACUOUS", self.root.steps[0].span,
                                                 fn=self.root.qualified))

@@ -25,6 +25,7 @@ struct Object {
     size_t refs, len, bytes;
     int type;
     Value *items;
+    int32_t *ints;
     unsigned char *data;
 };
 
@@ -48,6 +49,7 @@ static void release(Value v) {
         for (size_t i = 0; i < obj->len; ++i) release(obj->items[i]);
         free(obj->items);
     }
+    free(obj->ints);
     free(obj->data);
     free(obj);
 }
@@ -66,15 +68,40 @@ static Value object(int type) {
     return (Value){0, p};
 }
 
+static bool packed(int type);
+
+static Value item_at(const Object *xs, size_t i) {
+    return xs->ints ? scalar(xs->ints[i]) : xs->items[i];
+}
+
+/* Initialize one fresh slot, transferring ownership to the container. */
+static void put_item(Object *xs, size_t i, Value owned) {
+    if (xs->ints) xs->ints[i] = (int32_t)owned.n;
+    else xs->items[i] = owned;
+}
+
 static Value sequence(int type, size_t count) {
     if (count > INT32_MAX || count > SIZE_MAX / sizeof(Value)) return scalar(0);
     Value v = object(type);
     if (!v.obj) return v;
-    if (count && !(v.obj->items = calloc(count, sizeof(Value)))) {
+    if (count && packed(type)) {
+        v.obj->ints = malloc(count * sizeof(int32_t));
+        if (!v.obj->ints) { release(v); return scalar(0); }
+    } else if (count && !(v.obj->items = calloc(count, sizeof(Value)))) {
         release(v);
         return scalar(0);
     }
     v.obj->len = count;
+    return v;
+}
+
+static Value copy_sequence(int type, const Object *source) {
+    Value v = sequence(type, source->len);
+    if (!v.obj) return v;
+    if (source->ints && source->len)
+        memcpy(v.obj->ints, source->ints, source->len * sizeof(int32_t));
+    else for (size_t i = 0; i < source->len; ++i)
+        v.obj->items[i] = retain(source->items[i]);
     return v;
 }
 
@@ -97,6 +124,7 @@ static bool equal(Value x, Value y) {
     Object *a = x.obj, *b = y.obj;
     if (a == b) return true;
     if (!a || !b || a->type != b->type || a->len != b->len) return false;
+    if (a->ints && a->len) return !memcmp(a->ints, b->ints, a->len * sizeof(int32_t));
     if (a->data) return a->bytes == b->bytes && !memcmp(a->data, b->data, a->bytes);
     for (size_t i = 0; i < a->len; ++i)
         if (!equal(a->items[i], b->items[i])) return false;
@@ -120,7 +148,10 @@ static Value text_value(int type, const unsigned char *bytes, size_t size, size_
 static Value at_index(int opt_type, Value xs, int64_t index) {
     Object *a = xs.obj;
     if (index < 0 || (uint64_t)index >= a->len) return variant(opt_type, 1, NULL);
-    if (!a->data) return variant(opt_type, 0, &a->items[index]);
+    if (!a->data) {
+        Value selected = item_at(a, (size_t)index);
+        return variant(opt_type, 0, &selected);
+    }
     /* Stored UTF-8 is valid, so continuation bytes delimit one scalar. */
     size_t start = 0, end = 0;
     for (int64_t i = 0; i <= index; ++i) {
@@ -148,6 +179,12 @@ static Value combine(int type, Value x, Value y, bool push) {
     }
     Value v = sequence(type, n);
     if (!v.obj) return v;
+    if (v.obj->ints) {
+        if (a->len) memcpy(v.obj->ints, a->ints, a->len * sizeof(int32_t));
+        if (push) v.obj->ints[a->len] = (int32_t)y.n;
+        else if (b->len) memcpy(v.obj->ints + a->len, b->ints, b->len * sizeof(int32_t));
+        return v;
+    }
     for (size_t i = 0; i < a->len; ++i) v.obj->items[i] = retain(a->items[i]);
     if (push) v.obj->items[a->len] = retain(y);
     else for (size_t i = 0; i < b->len; ++i) v.obj->items[a->len+i] = retain(b->items[i]);
@@ -159,7 +196,7 @@ static Value zip_values(int type, int pair_type, Value x, Value y) {
     Value v = sequence(type, n);
     if (!v.obj) return v;
     for (size_t i = 0; i < n; ++i) {
-        Value items[] = {x.obj->items[i], y.obj->items[i]};
+        Value items[] = {item_at(x.obj, i), item_at(y.obj, i)};
         v.obj->items[i] = group(pair_type, 2, items);
         if (!v.obj->items[i].obj) { release(v); return scalar(0); }
     }
@@ -169,4 +206,77 @@ static Value zip_values(int type, int pair_type, Value x, Value y) {
 static int ascending(const void *a, const void *b) {
     int64_t x = ((const Value *)a)->n, y = ((const Value *)b)->n;
     return (x > y) - (x < y);
+}
+
+static int ascending_int(const void *a, const void *b) {
+    int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
+    return (x > y) - (x < y);
+}
+
+/* The caller owns a fresh copy. A failed scratch allocation leaves it intact. */
+static bool sort_integers(Object *xs) {
+    size_t n = xs->len;
+    if (n < 2) return true;
+    if (!xs->ints) {
+        qsort(xs->items, n, sizeof(Value), ascending);
+        return true;
+    }
+    int32_t *a = xs->ints;
+    if (n < 256) {
+        qsort(a, n, sizeof(int32_t), ascending_int);
+        return true;
+    }
+    int32_t lo = a[0], hi = a[0];
+    for (size_t i = 1; i < n; ++i) {
+        if (a[i] < lo) lo = a[i];
+        if (a[i] > hi) hi = a[i];
+    }
+    int64_t span = (int64_t)hi - lo + 1;
+    if (span <= 65536 && (size_t)span <= n) {
+        uint32_t *counts = calloc((size_t)span, sizeof(*counts));
+        if (!counts) return false;
+        for (size_t i = 0; i < n; ++i) ++counts[a[i] - lo];
+        size_t pos = 0;
+        for (int32_t i = 0; i < span; ++i)
+            for (uint32_t j = 0; j < counts[i]; ++j) a[pos++] = lo + i;
+        free(counts);
+        return true;
+    }
+    /* Four stable byte passes. Flip the sign bit to order signed integers. */
+    int32_t *tmp = malloc(n * sizeof(*tmp));
+    if (!tmp) return false;
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        size_t next[256] = {0};
+        unsigned sign = shift == 24 ? 128 : 0;
+        for (size_t i = 0; i < n; ++i) ++next[(((uint32_t)a[i] >> shift) & 255) ^ sign];
+        size_t pos = 0;
+        for (size_t i = 0; i < 256; ++i) {
+            size_t count = next[i];
+            next[i] = pos;
+            pos += count;
+        }
+        for (size_t i = 0; i < n; ++i)
+            tmp[next[(((uint32_t)a[i] >> shift) & 255) ^ sign]++] = a[i];
+        int32_t *swap = a;
+        a = tmp;
+        tmp = swap;
+    }
+    free(tmp);
+    return true;
+}
+
+static bool checked_sum(const Object *xs, Value *out) {
+#if P_FAST && defined(__GNUC__)
+    int32_t total = 0;
+    for (size_t i = 0; i < xs->len; ++i)
+        if (__builtin_add_overflow(total, xs->ints[i], &total)) return false;
+#else
+    int64_t total = 0;
+    for (size_t i = 0; i < xs->len; ++i) {
+        total += item_at(xs, i).n;
+        if (total < INT32_MIN || total > INT32_MAX) return false;
+    }
+#endif
+    *out = scalar(total);
+    return true;
 }

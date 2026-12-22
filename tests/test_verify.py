@@ -92,8 +92,9 @@ class Verification(ProjectTest):
                    "counterexample", "E_CALL_DEPTH")
 
     def test_unknown_and_limits(self):
-        for text in ["fn int main return (main)", "fn int main str x return len x",
-                     "fn bool main return == none int none int",
+        for text in ["fn int main return (main)",
+                     "fn int main vec int xs return sum map zero xs fn int zero int x return 0",
+                     "fn int main int n in >= n 0 return repeat id n 0 fn int id int x return x",
                      "fn int main return (f) fn int f return (main)"]:
             result = self.prove(text, "unknown")
             self.assertTrue(result.diagnostic.info["reason"])
@@ -108,7 +109,7 @@ class Verification(ProjectTest):
     def test_cli_mixed_modules_and_diagnostics(self):
         self.write("helper", "fn int f int a in > a 0 return a")
         src = self.write("app", "use helper fn int main return (helper.f 0) "
-                         "fn bool empty in false return true fn str text return \"ok\"")
+                         "fn bool empty in false return true fn int rec return (rec)")
         proc = cli("verify", src, status=4)
         results = [json.loads(line) for line in proc.stdout.splitlines()]
         self.assertEqual([r["status"] for r in results],
@@ -122,3 +123,86 @@ class Verification(ProjectTest):
         self.assertEqual(errors[0]["got"], {"fn": "helper.f", "code": "E_IN"})
         cli("verify", src, "--timeout-ms", "0", status=64)
         cli("verify", ROOT / "examples/editor/choose.la", status=1)
+
+    def test_records_pairs_and_variants(self):
+        src = ("type Box pair bool range 2 5 item opt res int bool state "
+               "fn int main Box b "
+               "in first field item b "
+               "return match field state b some res int bool r "
+               "match r ok int n n err bool flag if flag 1 0 "
+               "none wide second field item b ")
+        bad = self.prove(src + "out >= result 0", "counterexample", "E_OUT")
+        box, = bad.diagnostic.info["args"]
+        self.assertTrue(box["item"][0])
+        self.assertIn(box["item"][1], range(2, 6))
+        self.assertLess(box["state"]["some"]["ok"], 0)
+        self.prove("type T int x opt bool y fn T main T t return (T field x t field y t) "
+                   "out == t result", "proved")
+        self.prove("fn bool main opt int a in == a none int "
+                   "return match a some int x == div x 0 0 none true out result", "proved")
+        self.prove("fn int main range 1 5 a in == wide a 6 return 1", "vacuous")
+        self.prove("fn int main int a return match fit 0 9 a some range 0 9 n wide n none 0 "
+                   "out and >= result 0 <= result 9", "proved")
+
+    def test_arrays_and_vectors(self):
+        self.prove("fn array 2 int main array 2 int a "
+                   "return match fix 2 to_vec a some array 2 int b b none [array 2 int 0 0] "
+                   "out == result a", "proved")
+        self.prove("fn bool main vec int xs int i return != at xs i none int "
+                   "out == result and >= i 0 < i len xs", "proved")
+        self.prove("fn vec int main vec int xs in < len xs 2147483647 "
+                   "return push xs 5 out == at result len xs some 5", "proved")
+        self.prove("fn vec pair bool int main vec bool a vec int b return zip a b "
+                   "out == len result min len a len b", "proved")
+        self.prove("fn int main array 0 int a return sum a out == result 0", "proved")
+        self.prove("fn int main return sum [vec int 2147483647 1 -1]", "counterexample", "E_OVERFLOW")
+        self.prove("fn bool main return == sort [vec int 4 1 2] [vec int 1 2 4] out result", "proved")
+        self.prove("fn vec int main vec int xs in <= len xs 3 return sort xs "
+                   "out == len xs len result", "proved")
+        self.prove("fn int main array 2 int a return sum a", "counterexample", "E_OVERFLOW")
+        self.prove("fn int main vec int xs in == len xs 0 return sum xs out == result 0", "proved")
+
+    def test_unicode_and_sequence_equality(self):
+        self.prove('fn bool main return == at "🙂é" 0 some "🙂" out result', "proved")
+        self.prove('fn str main str s in <= len s 25 return concat s "🙂" '
+                   'out == at result len s some "🙂"', "proved")
+        self.prove('fn bool main vec str xs return == concat xs [vec str] xs out result', "proved")
+        self.prove('fn bool main return == none int none int out result', "proved")
+        bad = self.prove('fn str main str text in == text "🙂" return text out == len result 2',
+                         "counterexample", "E_OUT")
+        self.assertEqual(bad.diagnostic.info["args"], ["🙂"])
+        self.prove("fn vec int main return [vec int 1 2] out == result [vec int 1 3]",
+                   "counterexample", "E_OUT")
+
+    def test_arbitrary_length_map(self):
+        self.prove("fn int id int x return x fn vec int main vec int xs "
+                   "return map id xs out == result xs", "proved")
+        self.prove("fn int flat int x return 0 fn vec int main vec int xs "
+                   "in > len xs 100 return map flat xs out == at result 99 some 0", "proved")
+        bad = self.prove("fn int dec int x in > x 0 return - x 1 "
+                         "fn vec int main vec int xs in == len xs 40 return map dec xs",
+                         "counterexample", "E_IN")
+        self.assertEqual(len(bad.diagnostic.info["args"][0]), 40)
+        self.prove("fn vec int main vec int xs return push xs 5", "unknown")
+
+    def test_higher_order_and_limits(self):
+        self.prove("fn bool positive int x return > x 0 "
+                   "fn vec int main array 3 int xs return filter positive xs "
+                   "out <= len result 3", "proved")
+        self.prove("fn int add int x y return + x y "
+                   "fn int main return fold add 1 [vec int 2 3] out == result 6", "proved")
+        pred = "fn bool hit int x assert != x 0 return == x 1 "
+        self.prove(pred + "fn opt int main return find hit [vec int 2 1 0] out == result some 1",
+                   "proved")
+        self.prove(pred + "fn opt int main return find hit [vec int 0 1]", "counterexample", "E_ASSERT")
+        self.prove("fn int inc int a return + 1 a fn int main return repeat inc -2 0",
+                   "counterexample", "E_COUNT")
+        self.prove("fn int inc int a return + 1 a fn int main int n in and >= n 0 <= n 5 "
+                   "return repeat inc n 0 out == result n", "proved")
+        self.prove("fn int main vec int xs in == len xs 33 return sum xs", "unknown")
+        self.prove("fn int main vec int xs in == len xs 4097 return 1 out false", "unknown")
+        self.prove("fn int main vec int xs return if false sum xs 1", "proved")
+        self.prove("fn int main vec int xs in == len xs 1 return sum xs out false",
+                   "counterexample", "E_OUT")
+        self.prove("fn int main vec int xs in == len xs 0 return sum xs out false",
+                   "counterexample", "E_OUT")

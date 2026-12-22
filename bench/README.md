@@ -43,3 +43,24 @@ A local x86-64 WSL2 run with lamal 0.4.0, GCC 15.2.0 and rustc 1.93.1 produced t
 | [Multiply, add and remainder](native/remainder.la) | 353.125 ms | 68.674 ms | 54.061 ms |
 
 Both loops spend most of their time in scalar callbacks. The direct leaf call path avoids clearing a managed frame on every step. Results depend on the machine, compiler and workload. These two examples say little about recursion, strings, allocation-heavy collections or large JSON inputs. Measure those separately before making broad performance claims.
+
+## Collections
+
+[The collection benchmark](collection_perf.py) checks each binary against a Python result on the same JSON input. It requires GCC, Python 3.12+ and `rustc`. The optional baseline points to the launcher of an unpacked 0.4.0 checkout.
+
+```sh
+python3 bench/collection_perf.py --runs 15 --count 500000
+python3 bench/collection_perf.py --runs 15 --count 500000 --baseline /path/to/lamal-0.4.0/bin/lamal
+```
+
+The following medians in milliseconds were measured on x86-64 WSL2 with GCC 15.2.0 at `-O2` and rustc 1.93.1 at `-C opt-level=3 -C overflow-checks=yes`. The runner shuffles execution order and discards a warm-up round. Inputs contain 500,000 deterministic random integers from −1000 through 1000, except for the wide sort which samples the entire signed 32-bit range. The sort cases copy the input and return the upper median after sorting. The [Rust implementation](collections/reference.rs) uses `sort_unstable`.
+
+| Operation | 0.4.0 compute | 0.5.0-dev compute | Rust compute | 0.4.0 total | 0.5.0-dev total | Rust total |
+|---|---:|---:|---:|---:|---:|---:|
+| Sum | 0.724 | 0.288 | 0.241 | 22.56 | 10.56 | 12.98 |
+| Map, filter, sum | 9.270 | 2.101 | 2.267 | 31.95 | 12.51 | 14.91 |
+| Filter, fold | 4.416 | 1.907 | 1.802 | 26.84 | 13.20 | 14.35 |
+| Sort, narrow range | 68.890 | 1.493 | 4.287 | 91.03 | 12.23 | 16.72 |
+| Sort, wide range | 81.521 | 5.505 | 7.633 | 122.91 | 25.95 | 31.32 |
+
+Compute time uses a monotonic clock around the native entry point after parsing. The [timing wrapper](collections/timer.h) adds no changes to the compiler or installed runtime. Total time includes process startup, JSON input and output, timer reporting, and cleanup. The Rust reader handles the compact input format used here. Both compile steps are excluded. Results depend on input distribution, CPU, compiler versions and parsing strategy. These measurements cover integer vectors only.

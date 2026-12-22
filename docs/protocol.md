@@ -122,7 +122,7 @@ For generation, freeze the signature, contracts, and external tests. Give the mo
 
 ## 5. Formal verification
 
-The initial `verify` profile covers nonrecursive scalar code with `int`, `bool`, conditions, assertions, and acyclic calls within the profile. For each function, verification checks that the precondition is defined for all typed inputs, that at least one valid input exists, that execution cannot fail, that callee preconditions hold, and that the postcondition holds for valid inputs. Without `out`, only execution safety and explicit assertions are checked.
+The 0.5.0 development profile covers nonrecursive functions over scalar and composite values. The [0.4.0 release](release-0.4.md) supported only `int` and `bool`. For each function, verification checks that the precondition is defined for all typed inputs, that at least one valid input exists, that execution cannot fail, that callee preconditions hold, and that the postcondition holds for valid inputs. Without `out`, only execution safety and explicit assertions are checked.
 
 | Status | Meaning |
 |---|---|
@@ -135,4 +135,25 @@ Statuses are returned on stdout with `v` and `fn`. Associated errors go to stder
 
 The compiler emits one JSON object per line in dependency and declaration order, including imported functions. `fn` is the qualified name of the function under verification. `status` is one of the four values above. A counterexample includes `args` and the runtime error code in `reason`. The accompanying `E_COUNTEREXAMPLE` diagnostic identifies the original failure location and gives the failing function and code in `got`. An unsupported function or exhausted limit emits `E_UNPROVED`. An empty domain emits `E_VACUOUS`. Any of these results sets exit code 4. Static errors including holes stop verification and use normal source diagnostics.
 
-The solver budget defaults to 3000 ms per function. `--timeout-ms` accepts integers from 1 through 2147483647. The translator also limits each function to 20000 expression visits including inlined calls. Missing Z3, unsupported recursion, a replay mismatch and unsupported data types produce `unknown`.
+### Composite values and proof limits
+
+Run the following command after installing Z3 as described in the [installation notes](release-0.4.md#prove-a-contract).
+
+```sh
+./bin/lamal verify examples/verification/composite.la
+```
+
+All four functions in [the example](../examples/verification/composite.la) should be `proved`. A `Quote` bounds its price and units to 0 through 100. The `total` precondition permits up to four items, so each product and every partial sum fit in `int`. The `pick` example proves the index is safe for vectors of any valid length.
+
+| Values | Symbolic behavior |
+|---|---|
+| `range`, `pair`, records | Preserve bounds, field order, projections and nested types |
+| `opt`, `res` | Check only the active payload. Guard each `match` arm by its constructor |
+| `str` | Model the permitted Unicode scalar values. Indexing yields an optional one-scalar string |
+| `vec`, `array` | Model a logical length and typed elements. Equality ignores unused storage |
+
+The [SMT translation](../src/lamal/symbolic.py) restricts inputs to their declared types. It uses symbolic indexing for `at`, `concat`, `push` and `zip`, including the signed length limit. A `map` callback is checked at an arbitrary valid index, and its result is defined at every index. These operations have no fixed 32-element input limit.
+
+`sum`, `sort`, `repeat`, `filter`, `find` and `fold` use finite expansion. The verifier checks that the current path implies at most 32 iterations per operation. It checks every partial sum, each callback precondition, and the early exit of `find`. When coverage cannot be established, the solver can still search for a counterexample on executions of up to four iterations. A successful search requires replay. Incomplete coverage always prevents `proved`. `unknown` can often be resolved by adding a meaningful length precondition or using a fixed-size array.
+
+The default budget per function is 3,000 ms and 20,000 symbolic visits, including inlined calls and composite values. `--timeout-ms` accepts integers from 1 through 2147483647. Replay limits decoded inputs to 4,096 value nodes and checks a budget of one million elements for symbolic collection allocations. Missing Z3, recursion, exhausted limits, an inconclusive solver response or a replay mismatch produce `unknown`. Runtime checks remain active.

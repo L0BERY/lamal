@@ -1,0 +1,10 @@
+fn bool positive int x
+return > x 0
+
+fn int add int a b
+return + a b
+
+fn int main vec int xs
+return fold add 0 filter positive xs
+test [vec int -1 0 1 4] 5
+test [vec int] 0

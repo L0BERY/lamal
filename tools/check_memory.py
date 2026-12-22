@@ -146,6 +146,13 @@ def check(work, fast):
         vector_type = types[graph["memory.main"].inputs[0]]
         compile_native(exe, f"#define VECTOR_TYPE {vector_type}\n#define main native_main\n" + code + SIZE_CHECK)
         require(run(exe), 0, None)
+    if fast:
+        src = "fn vec int main vec int xs return sort concat xs push xs 0"
+        graph = optimize(lower_project(session.analyze(path, raw=src.encode())))
+        compile_native(exe, FAULTS + emit_graph(graph, "memory.main", fast=True))
+        for xs in ([8, -1] * 100, [-2147483648, 2147483647] * 100):
+            count += allocation_failures(exe, json.dumps([xs]).encode(),
+                                         (0, None, sorted(xs + xs + [0])))
     if not count:
         raise AssertionError("fault injection was inactive")
     print(f"ASan/LSan/UBSan passed (optimized={fast}). All 8 runtime errors, E_INPUT, E_TEST, {count} allocation failures.")

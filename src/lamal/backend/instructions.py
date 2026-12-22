@@ -69,7 +69,7 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
         yield f"{dst} = sequence({t}, {len(args)});"
         yield f"if (!{dst}.obj) goto resource;"
         for i, v in enumerate(args):
-            yield f"{dst}.obj->items[{i}] = retain({v});"
+            yield f"put_item({dst}.obj, {i}, retain({v}));"
         return
     elif op in ("some", "none", "ok", "err"):
         payload = "&" + x if x else "NULL"
@@ -85,7 +85,7 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
     elif op == "fix":
         array = kind.items[0]
         yield f"if ({x}.obj->len == {array.numbers[0]}) {{"
-        yield f"    Value a = group({types[array]}, {x}.obj->len, {x}.obj->items);"
+        yield f"    Value a = copy_sequence({types[array]}, {x}.obj);"
         yield "    if (!a.obj) goto resource;"
         yield f"    {dst} = variant({t}, 0, &a);"
         yield "    release(a);"
@@ -103,20 +103,17 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
     elif op == "zip":
         rhs = f"zip_values({t}, {types[kind.items[0]]}, {x}, {args[1]})"
     elif op == "sum":
-        yield f"for (size_t i = 0; i < {x}.obj->len; ++i) {{"
-        yield f"    {dst}.n += {x}.obj->items[i].n;"
-        yield f"    if ({dst}.n < INT32_MIN || {dst}.n > INT32_MAX) " + fail(ins, "E_OVERFLOW", name)
-        yield "}"
+        yield f"if (!checked_sum({x}.obj, &{dst})) " + fail(ins, "E_OVERFLOW", name)
         return
     elif op in ("to_vec", "sort"):
-        rhs = f"group({t}, {x}.obj->len, {x}.obj->items)"
+        rhs = f"copy_sequence({t}, {x}.obj)"
     else:
         raise ValueError(f"unknown instruction {op}")
     yield f"{dst} = {rhs};"
     if tag(kind) not in ("int", "bool", "range"):
         yield f"if (!{dst}.obj) goto resource;"
     if op == "sort":
-        yield f"if ({dst}.obj->len > 1) qsort({dst}.obj->items, {dst}.obj->len, sizeof(Value), ascending);"
+        yield f"if (!sort_integers({dst}.obj)) goto resource;"
     if "E_OVERFLOW" in ins.failures:
         yield f"if ({dst}.n < INT32_MIN || {dst}.n > INT32_MAX) " + fail(ins, "E_OVERFLOW", name)
 
@@ -159,7 +156,7 @@ def call(ins, name, types, site, target, params, direct):
             start, limit, inputs = args[1], f"(size_t){args[0]}.n", ["acc"]
         else:
             start, limit = args[0], args[1] + ".obj->len"
-            inputs = ["acc", args[1] + ".obj->items[i]"]
+            inputs = ["acc", f"item_at({args[1]}.obj, i)"]
         yield "{"
         yield f"    Value acc = {start};"
         yield f"    for (size_t i = 0; i < {limit}; ++i) {{"
@@ -179,7 +176,7 @@ def call(ins, name, types, site, target, params, direct):
         inputs = [dst]
     else:
         xs = args[-1] + ".obj"
-        limit, item = xs + "->len", f"{xs}->items[{index}]"
+        limit, item = xs + "->len", f"item_at({xs}, {index})"
         inputs = [dst, item] if op == "fold" else [item]
         if op == "fold":
             yield f"{dst} = retain({args[0]});"
@@ -193,9 +190,9 @@ def call(ins, name, types, site, target, params, direct):
     yield f"if ({index} >= {limit}) goto done{site};"
     yield from invoke(ins, name, site, target, params, inputs, direct)
     if op == "map":
-        yield f"{dst}.obj->items[{index}] = result;"
+        yield f"put_item({dst}.obj, {index}, result);"
     elif op == "filter":
-        yield f"if (result.n) {dst}.obj->items[{dst}.obj->len++] = retain({item});"
+        yield f"if (result.n) put_item({dst}.obj, {dst}.obj->len++, retain({item}));"
     elif op == "find":
         yield f"if (result.n) goto done{site};"
     else:
@@ -204,5 +201,8 @@ def call(ins, name, types, site, target, params, direct):
     yield f"goto loop{site};"
     yield f"done{site}: ;"
     if op == "find":
-        yield f"{dst} = {index} < {limit} ? variant({t}, 0, &{item}) : variant({t}, 1, NULL);"
+        yield f"if ({index} < {limit}) {{"
+        yield f"    Value found = {item};"
+        yield f"    {dst} = variant({t}, 0, &found);"
+        yield f"}} else {dst} = variant({t}, 1, NULL);"
         yield f"if (!{dst}.obj) goto resource;"

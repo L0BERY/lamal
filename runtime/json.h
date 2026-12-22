@@ -16,8 +16,30 @@ typedef struct {
     InputPath *bad;
 } Reader;
 
-static void advance(Reader *r) {
-    if (!r->source) r->c = getchar();
+static bool packed(int type) {
+    const Type *t = &types[type];
+    return P_FAST && (t->kind == K_VEC || t->kind == K_ARRAY) && types[t->a].kind == K_INT;
+}
+
+/* Only the top-level reader consumes stdin. Embedded literals and saved
+   record fields use their own memory cursors. */
+static inline int input_byte(void) {
+#if P_FAST
+    static unsigned char buffer[32768];
+    static size_t pos, used;
+    if (pos == used) {
+        used = fread(buffer, 1, sizeof(buffer), stdin);
+        pos = 0;
+        if (!used) return EOF;
+    }
+    return buffer[pos++];
+#else
+    return getchar();
+#endif
+}
+
+static inline void advance(Reader *r) {
+    if (!r->source) r->c = input_byte();
     else r->c = *r->source ? *r->source++ : EOF;
 }
 
@@ -166,6 +188,7 @@ static bool read_list(Reader *r, int type, Value *out) {
     Object *xs = out->obj;
     if (!xs) return no_memory(r);
     size_t capacity = 0;
+    bool integers = packed(type);
     size_t limit = t->kind == K_PAIR ? 2 : t->kind == K_ARRAY ? t->count : INT32_MAX;
     while (!accept(r, ']')) {
         size_t i = xs->len;
@@ -173,14 +196,23 @@ static bool read_list(Reader *r, int type, Value *out) {
         if (i == capacity) {
             capacity = capacity ? capacity * 2 : 4;
             if (capacity > limit) capacity = limit;
-            if (capacity > SIZE_MAX / sizeof(Value)) return no_memory(r);
-            Value *items = realloc(xs->items, capacity * sizeof(Value));
+            size_t width = integers ? sizeof(int32_t) : sizeof(Value);
+            if (capacity > SIZE_MAX / width) return no_memory(r);
+            void *items = realloc(integers ? (void *)xs->ints : (void *)xs->items, capacity * width);
             if (!items) return no_memory(r);
-            xs->items = items;
+            if (integers) xs->ints = items;
+            else xs->items = items;
         }
-        xs->items[xs->len++] = scalar(0);
-        int element = t->kind == K_PAIR && i ? t->b : t->a;
-        if (!read_value(r, element, &xs->items[i])) return invalid_at(r, NULL, i);
+        if (integers) {
+            Value value;
+            whitespace(r);
+            if (!number(r, &types[t->a], &value)) return invalid_at(r, NULL, i);
+            xs->ints[xs->len++] = (int32_t)value.n;
+        } else {
+            xs->items[xs->len++] = scalar(0);
+            int element = t->kind == K_PAIR && i ? t->b : t->a;
+            if (!read_value(r, element, &xs->items[i])) return invalid_at(r, NULL, i);
+        }
     }
     return t->kind == K_VEC || xs->len == limit;
 }
@@ -347,7 +379,7 @@ static void print_value(FILE *stream, Value v, int type) {
                     fprintf(stream, "\"%s\":", t->names[i]);
                     child = t->fields[i];
                 }
-                print_value(stream, obj->items[i], child);
+                print_value(stream, item_at(obj, i), child);
             }
             fputc(t->kind == K_RECORD ? '}' : ']', stream);
     }

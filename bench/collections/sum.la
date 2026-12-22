@@ -1,0 +1,4 @@
+fn int main vec int xs
+return sum xs
+test [vec int -2 1 4] 3
+test [vec int] 0
