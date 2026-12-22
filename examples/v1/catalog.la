@@ -1,0 +1,28 @@
+enum State ready busy done
+
+fn [tuple State int bool] status State s int n
+return [tuple s n == s (State ready)]
+out and == nth 0 result s == nth 1 result n
+test (State busy) 3 [tuple (State busy) 3 false]
+
+fn dict State int update dict State int counts State s int n
+in <= len counts 3
+return put counts s n
+out == lookup result s some n
+test [dict State int] (State ready) 2 [dict State int (State ready) 2]
+test [dict State int (State done) 1] (State done) 4 [dict State int (State done) 4]
+
+fn set State active State s
+let set State states [set State (State ready) (State busy) s]
+return remove states (State done)
+out == result [set State (State busy) (State ready)]
+test (State done) [set State (State ready) (State busy)]
+test (State ready) [set State (State ready) (State busy)]
+
+fn bool main State s
+let dict State int counts (update [dict State int] s 5)
+let set State states insert (active s) (State done)
+return and has states s == lookup counts s some 5
+out result
+test (State ready) true
+test (State done) true

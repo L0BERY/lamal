@@ -4,7 +4,7 @@
 
 [Grammar](../spec/language.lark) · [Interface and diagnostics](protocol.md) · [Examples](../examples) · [Compiler plan](compiler.md)
 
-The 0.5.0 development compiler adds fixed-width integers, floating-point values and byte sequences to the [0.4 language](release-0.4.md). The new names `i64`, `u8`, `u32`, `u64`, `f32`, `f64` and `bytes` are reserved. Rename any older identifiers that use these names.
+The 0.5.0 development compiler adds fixed-width integers, floating-point values, byte sequences, enums, tuples, dictionaries and sets to the [0.4 language](release-0.4.md). The new names `i64`, `u8`, `u32`, `u64`, `f32`, `f64`, `bytes`, `enum`, `tuple`, `nth`, `dict`, `set`, `has`, `lookup`, `put`, `insert` and `remove` are reserved. Rename any older identifiers that use these names.
 
 ## 1. Purpose and scope
 
@@ -47,7 +47,7 @@ Each fragment was measured separately without LF using the experiment's vocabula
 - Files use UTF-8 without a BOM. CRLF is normalized to LF before parsing. Lone CR, NUL, and invalid UTF-8 are forbidden, including in comments.
 - Separators are ASCII space, tab, and LF. Outside a string, `#` starts a comment ending at LF or EOF. A comment acts as a separator. Line breaks otherwise have no special meaning. Indentation is insignificant.
 - Tokens require at least one separator except adjacent to `(`, `)`, `[`, and `]`. Thus `+ x 1` is valid, while `+x 1` and `x+1` produce `E_LEX`. `-2` is one integer literal; `- 2 1` is subtraction. A dot within a qualified name belongs to the token.
-- Value, field, function, and module names match `[a-z][a-z0-9_]*`. Record names match `[A-Z][a-zA-Z0-9]*`. Names are case-sensitive. All quoted alphabetic terminals in the grammar are reserved, including `result`, in both parts of a qualified name.
+- Value, field, enum member, function and module names match `[a-z][a-z0-9_]*`. Record and enum names match `[A-Z][a-zA-Z0-9]*`. Names are case-sensitive. All quoted alphabetic terminals in the grammar are reserved, including `result`, in both parts of a qualified name.
 - An integer is `0` or an optional minus sign followed by decimal digits beginning with 1–9. `+1`, `01`, `-0`, and digit separators are forbidden. An unprefixed integer has type `int`. A typed literal uses the range of its explicit prefix. A literal outside its range produces `E_RANGE`.
 - A floating-point literal contains a fraction, an exponent or both. Its grammar is `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?` with at least one of the last two groups present. Examples include `-0.0`, `0.125`, `1e3` and `-2.5E-4`. Leading plus signs, `.5` and `1.` are invalid. An unprefixed floating-point literal has type `f64`.
 - Strings use double quotes. Literal Unicode scalar values are allowed except U+0000–U+001F, double quote, and backslash. Exactly five escapes are supported: escaped double quote, escaped backslash, newline, carriage return, and tab. Unicode normalization is not performed.
@@ -59,9 +59,9 @@ Each fragment was measured separately without LF using the experiment's vocabula
 
 See the [library design](libraries.md) for future package support. One file `name.la` defines one module `name`. The search root is the directory of the file passed to the compiler. `use prices` imports the adjacent `prices.la`. Module names match filenames case-sensitively. Version 1.0 has no import paths, network lookup, environment search, or implicit dependency loading.
 
-Zero or more `use` declarations come first, followed by at least one record or function declaration in any order. A duplicate import produces `E_DUP`, a missing module `E_MODULE`, and an import cycle, including self-import, `E_IMPORT_CYCLE`. All functions and records are visible to direct importers. Local declarations are unqualified. Imported declarations use `module.name` or `module.Type`. Transitive imports do not introduce names.
+Zero or more `use` declarations come first, followed by at least one record, enum or function declaration in any order. A duplicate import produces `E_DUP`, a missing module `E_MODULE`, and an import cycle, including self-import, `E_IMPORT_CYCLE`. All functions, records and enums are visible to direct importers. Local declarations are unqualified. Imported declarations use `module.name` or `module.Type`. Transitive imports do not introduce names.
 
-The compiler collects all function signatures and record schemas before checking bodies. Forward references and mutual recursion are allowed. There are no function overloads, implicit imports, global variables, or expressions evaluated at module load time. The entry point is selected at build time.
+The compiler collects all function signatures, record schemas and enum declarations before checking bodies. Forward references and mutual recursion are allowed. There are no function overloads, implicit imports, global variables, or expressions evaluated at module load time. The entry point is selected at build time.
 
 ```lamal
 use prices
@@ -90,7 +90,7 @@ Test*
 ```
 
 1. A **group** contains a type followed by one or more names. The next type begins the next group. Adjacent groups of the same type must be combined or `E_REPEAT_TYPE` is reported. `fn int f int a b bool ready int c` has four parameters in a fixed order. A parameterless function proceeds directly to its body.
-2. **Names** of parameters, local values, and active pattern bindings may not repeat or shadow each other. Disjoint branches may reuse a name. Functions, records, fields, and values occupy separate namespaces. A duplicate declaration in one namespace produces `E_DUP`.
+2. **Names** of parameters, local values, and active pattern bindings may not repeat or shadow each other. Disjoint branches may reuse a name. Records and enums share one type namespace. Functions, fields and values have separate namespaces. A duplicate declaration in one namespace produces `E_DUP`.
 3. **Scope** begins after the initializer. A `let` cannot refer to its own name. Later expressions can use parameters and earlier bindings. An unknown reference produces `E_UNKNOWN`. Scope is independent of line breaks.
 4. A **call** has the form `(name arguments…)`. Both parentheses are required for zero arguments, as in `(zero)`. The signature determines arity after parsing. A mismatch produces `E_ARITY`. Arguments are positional and must have exactly the declared types. Functions cannot be used as values.
 5. **Built-in operations** start with a reserved word or symbol and have known arity. Grouping parentheses, infix operators, implicit calls, assignment, and early return are absent. Each function has exactly one `return`.
@@ -134,13 +134,17 @@ In the tables, `A`, `B`, `E`, and `T` denote arbitrary concrete types. `N`, `L`,
 | `str` | Sequence of Unicode scalar values from the decoded string literal alphabet |
 | `range L H` | Integer in the inclusive interval, with `L <= H` |
 | `pair A B` | Ordered pair |
+| `[tuple A B …]` | Ordered product of two or more statically typed components |
+| `State`, `job.State` | Member of a declared enum |
+| `dict K V` | Finite mapping with one value of type `V` per distinct key of type `K` |
+| `set T` | Finite collection of distinct values of type `T` |
 | `opt T` | No value or one value of type `T` |
 | `res T E` | Success containing `T` or expected error containing `E` |
 | `array N T` | Exactly `N` elements of type `T`, with `N >= 0` |
 | `vec T` | Variable-length sequence of `T` |
 | `Point`, `geo.Point` | Record defined by a module |
 
-Composite types are equal when their constructors, numeric parameters, and corresponding argument types match. Records are identified by module and type name. `range 0 9`, `range 0 10`, and `int` are distinct. Invalid numeric type bounds produce `E_RANGE`; incompatible use produces `E_TYPE`. Strings and sequences may contain at most 2,147,483,647 elements. A larger result produces `E_SIZE`.
+Composite types are equal when their constructors, numeric parameters, and corresponding argument types match. Records and enums are identified by module and type name. `range 0 9`, `range 0 10`, and `int` are distinct. Invalid numeric type bounds produce `E_RANGE`. Incompatible use produces `E_TYPE`. Strings, sequences, dictionaries and sets may contain at most 2,147,483,647 elements. A larger result produces `E_SIZE`.
 
 ### Expression type inference
 
@@ -197,9 +201,26 @@ out == result f32 16777216
 test f32 16777216
 ```
 
-Composite comparisons require matching variant tags, lengths, and corresponding components. Element and code-point order matter. Addresses and storage representation are unobservable. In `and false b` and `or true b`, the right operand is not evaluated.
+Composite comparisons require matching variant tags, lengths and corresponding components. Sequence, tuple and code-point order matter. Dictionary and set equality ignores insertion order at every nesting level. In `and false b` and `or true b`, the right operand is not evaluated.
 
-## 7. Records, pairs, and expected errors
+## 7. Named types, products and expected errors
+
+### Enums and tuples
+
+```lamal
+enum State ready busy done
+
+fn [tuple State bool] status State s
+return [tuple s == s (State ready)]
+out == nth 0 result s
+test (State busy) [tuple (State busy) false]
+```
+
+An `enum` declares at least one distinct member. A repeated name in the same declaration produces `E_DUP`. The constructor `(State ready)` takes exactly one bare member name. A wrong argument count produces `E_ARITY` and an unknown member produces `E_FIELD`. The name is local to the enum. It carries no payload and ignores variables of the same name. Use `(job.State ready)` for an imported enum. Compare two values of the same enum with `==` or `!=` and branch using `if`. Members have no numeric conversions or ordering.
+
+The type `[tuple int str bool]` and the value `[tuple 7 "a" true]` list components in the same order. Each position has its own type. Both forms require at least two components. `nth 1 t` selects the second component, here a `str`. The index must be an integer token. Negative and out-of-range indices produce static `E_RANGE`. Tuple length and component types must match exactly, and `[tuple A B]` is distinct from `pair A B`.
+
+### Records, pairs and variants
 
 ```lamal
 type Point int x y
@@ -236,7 +257,40 @@ test err int str "empty" 0
 
 `err` is an ordinary value. Contract violations, overflow, and other runtime errors abort the entire call. Version 1.0 does not catch such errors. For an expected division by zero, explicitly return `err` before dividing, as in [types.la](../examples/v1/types.la).
 
-## 8. Strings and sequences
+## 8. Collections and strings
+
+### Dictionaries and sets
+
+```lamal
+fn dict str int score dict str int d str player int points
+in < len d 1000
+return put d player points
+out == lookup result player some points
+test [dict str int "sam" 1] "sam" 3 [dict str int "sam" 3]
+
+fn set int unique int a b
+return [set int a b]
+out == len result if == a b 1 2
+test 5 5 [set int 5]
+```
+
+`[dict K V k1 v1 k2 v2 …]` alternates keys and values. An unmatched key produces static `E_LENGTH`. `[set T x y …]` lists elements. The type arguments are required even for empty literals such as `[dict str int]` and `[set int]`. Every key, value and element expression runs once from left to right, including overwritten entries. All updates are immutable.
+
+| Expression | Result |
+|---|---|
+| `len d`, `len s` | Number of distinct keys or elements as `int` |
+| `has d k`, `has s x` | `bool` indicating membership |
+| `lookup d k` | `some v` for a present key or `none V` for a missing key |
+| `put d k v` | `dict K V` with the new or replacement entry |
+| `insert s x` | `set T` containing `x` and all previous elements |
+| `remove d k`, `remove s x` | Same collection type with that key or element removed. Absence leaves it unchanged |
+| `to_vec d`, `to_vec s` | `vec pair K V` or `vec T` in insertion order, suitable for `map` and `fold` |
+
+Any concrete type can be a key or element. Matching uses `==`, including the declared rounding of floating-point keys. Two sets are equal if they have the same members. Two dictionaries are equal if they associate equal values with the same keys. For example, `[set int 2 1]` and `[set int 1 2]` compare equal, while their `to_vec` results differ.
+
+Literals apply successive `put` or `insert` operations. An equal set element keeps the first representative. A repeated dictionary key replaces the entire entry in its original position. Removing and reinserting appends at the end. Only a new key or element can overflow the size limit. External JSON must already have unique entries, as specified in the [protocol](protocol.md). See [catalog.la](../examples/v1/catalog.la) for an example combining all four types.
+
+### Strings and sequences
 
 The type `bytes` holds arbitrary binary data, including zero and invalid UTF-8. Write `bytes "00ff80"` for three octets and `bytes ""` for the empty sequence. The string token in this literal must contain lowercase hexadecimal pairs with no separators. Invalid pairs produce `E_LITERAL`. A string variable cannot be converted to `bytes`. Use `bytes xs` to pack a `vec u8` or `array N u8`. Use `to_vec b` to unpack a byte sequence into `vec u8` for operations such as `map` and `fold`.
 
@@ -325,7 +379,7 @@ test -1 1 fails E_ASSERT
 test 6 -2 fails E_OUT
 ```
 
-A test constant is a numeric, Boolean, string or byte literal, `bound`, or a tree of record, array, vector, `pair`, `some`, `none`, `ok`, and `err` constructors containing only constants. References, conversions of expressions, function calls, arbitrary operations, and `?` are forbidden. Arity is checked first (`E_ARITY`), then constant validity (`E_LITERAL`), then types. Only runtime codes listed in the [protocol](protocol.md) are allowed after `fails`.
+A test constant is a numeric, Boolean, string, byte or enum literal, `bound`, or a tree of record, array, vector, tuple, dictionary, set, `pair`, `some`, `none`, `ok` and `err` constructors containing only constants. References, conversions of expressions, function calls, arbitrary operations, and `?` are forbidden. Arity is checked first (`E_ARITY`), then constant validity (`E_LITERAL`), then types. Only runtime codes listed in the [protocol](protocol.md) are allowed after `fails`.
 
 The compiler checks tests during normal builds. `test` runs each separately with an empty call stack. Success requires structural equality of the result or an exact match of the first error code, including errors from nested calls. A mismatch produces `E_TEST`. Built-in tests do not replace external tests that the model cannot modify.
 

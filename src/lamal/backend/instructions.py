@@ -120,6 +120,8 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
             rhs = f'byte_value({t}, "{data}", {len(raw)})'
         elif kind in FLOATS:
             rhs = f"real_scalar({ins.literal.hex()})"
+        elif tag(kind) == "enum":
+            rhs = f"scalar({kind.fields.index(ins.literal)})"
         elif unsigned(kind):
             rhs = f"unsigned_scalar({ins.literal}ULL)"
         elif ins.literal == -(2**63):
@@ -158,9 +160,14 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
         rhs = scalar(kind, value)
     elif op == "wide":
         rhs = x
-    elif op in ("record", "pair", "array", "vec"):
+    elif op in ("record", "pair", "tuple", "array", "vec", "dict", "set"):
         yield f"{dst} = sequence({t}, {len(args)});"
         yield f"if (!{dst}.obj) goto resource;"
+        if op in ("dict", "set"):
+            yield f"{dst}.obj->len = 0;"
+            for v in args:
+                yield f"add_entry({dst}.obj, {v});"
+            return
         for i, v in enumerate(args):
             yield f"put_item({dst}.obj, {i}, retain({v}));"
         return
@@ -189,6 +196,25 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
         rhs = f"scalar({x}.obj->len)"
     elif op == "at":
         rhs = f"at_index({t}, {x}, {args[1]}.n)"
+    elif op in ("has", "lookup", "put", "insert", "remove"):
+        arg = args[1]
+        key = f"{arg}.obj->items[0]" if op == "put" else arg
+        yield "{"
+        yield f"    size_t i = position({x}.obj, {key});"
+        if op == "has":
+            yield f"    {dst} = scalar(i < {x}.obj->len);"
+        elif op == "lookup":
+            yield f"    {dst} = i < {x}.obj->len ? variant({t}, 0, &{x}.obj->items[i].obj->items[1])"
+            yield f"                              : variant({t}, 1, NULL);"
+        else:
+            if op != "remove":
+                yield f"    if (i == INT32_MAX) " + fail(ins, "E_SIZE", name)
+            entry = "NULL" if op == "remove" else "&" + arg
+            yield f"    {dst} = change_entry({x}, i, {entry});"
+        if op != "has":
+            yield f"    if (!{dst}.obj) goto resource;"
+        yield "}"
+        return
     elif op in ("push", "concat"):
         extra = "1" if op == "push" else args[1] + ".obj->len"
         yield f"if ({x}.obj->len > INT32_MAX - {extra}) " + fail(ins, "E_SIZE", name)

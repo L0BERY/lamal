@@ -34,8 +34,8 @@ The reference interpreter supports tests and counterexample replay. Normal build
 | `src/lamal/lexer.py`, `parser.py`, `syntax.py` | Tokens, source AST, node IDs and locations |
 | `src/lamal/format.py` | Canonical formatting with comments and comment-free model input |
 | `src/lamal/modules.py`, `declarations.py` | Dependency graph, symbol tables, references to declarations |
-| `src/lamal/types.py`, `check.py`, `constraints.py` | Structural types, nominal records, contracts, typed expressions, hole constraints |
-| `src/lamal/reference.py` | Independent interpreter with explicit language bounds |
+| `src/lamal/types.py`, `check.py`, `constraints.py` | Structural types, nominal records and enums, contracts, typed expressions, hole constraints |
+| `src/lamal/reference.py`, `values.py` | Independent interpreter with explicit language bounds and structural equality |
 | `src/lamal/ir/` | Control-flow graph construction, invariant checking, safe transformations |
 | `src/lamal/backend/c11.py` | Deterministic C identifiers, function emission, linker invocation |
 | `runtime/` | Values, call stack, checked arithmetic, allocation, JSON conversion |
@@ -60,6 +60,12 @@ The runtime stores each `f32` as an exactly widened `double` between operations.
 Each `bytes` object owns a contiguous array of octets at both optimization levels. Its length is explicit, so binary zero is ordinary data. Packing and unpacking copy the elements into the destination representation. The JSON boundary uses an array of integers.
 
 ### Native collections in 0.5.0-dev
+
+An enum uses a scalar ordinal internally and its descriptor supplies the JSON member names. A tuple uses a descriptor with one type per position. The IR verifier checks `project` indices against the static product type and validates enum constants against the defining declaration.
+
+The runtime stores dictionaries as arrays of pairs and sets as arrays of elements. Both preserve insertion order and accept composite keys. A lookup scans entries using language equality. An update copies references into a fresh object or retains the original when no change is needed. Literal construction uses private storage until all duplicate keys are resolved. Each lookup and update takes at most a linear number of key comparisons. Construction, duplicate validation and content equality can take a quadratic number. Comparing nested keys adds the cost of their own comparisons.
+
+The [proof rules](protocol.md#dictionary-and-set-contracts) preserve both order and content. Optimizers must preserve insertion order even when two collections compare equal. Replacing one with the other can change `to_vec` or JSON output.
 
 At `-O2`, the C runtime stores `vec int` and `array N int` elements in contiguous `int32_t` buffers. Container ownership stays with the enclosing object. The JSON reader fills those buffers directly. The generic representation remains available at `-O0` for differential testing.
 
@@ -103,7 +109,7 @@ The numbers describe work dependencies. Collect reference tasks for models from 
 ### Step 2. Parser, AST, and formatter
 
 1. Implement recursive descent from the [reference grammar](../spec/language.lark). Define built-in operations by arity and argument roles. Read calls and collection literals through their closing delimiters.
-2. Separate parsing of types, expressions, and constant positions. Represent `?` as a distinct node. Batch parsing stops at the first syntax error. Editor recovery resumes at the next `fn`, `type`, or body section.
+2. Separate parsing of types, expressions, and constant positions. Represent `?` as a distinct node. Batch parsing stops at the first syntax error. Editor recovery resumes at the next `fn`, `type`, `enum` or body section.
 3. Preserve comments in the formatter. Check AST equality after printing, ignoring locations, and check `fmt(fmt(s)) = fmt(s)`.
 4. Use Lark as an independent syntax check. Test token adjacency, depth, and semantic constraints separately.
 

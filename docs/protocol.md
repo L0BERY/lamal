@@ -39,9 +39,15 @@ The native program reads exactly one UTF-8 JSON array from stdin and writes one 
 | `bool`, `str` | A Boolean or a string within the language's character set |
 | `array`, `vec` | An array of elements. For `array`, the length must match exactly |
 | `pair A B` | A two-element array |
+| `[tuple A B …]` | An array of the declared length with each position checked against its own type |
+| Enum | The member name as a case-sensitive string, for example `"ready"` |
+| `dict K V` | An array of two-element arrays in insertion order, for example `[["a",1],["b",2]]` |
+| `set T` | An array of distinct values in insertion order, for example `[2,1]` |
 | Record | An object with exactly the declared fields. Input field order is unrestricted, and output follows declaration order |
 | `opt T` | `{"none":true}` or `{"some":value}` |
 | `res T E` | `{"ok":value}` or `{"err":value}` |
+
+The dictionary format supports keys of every type, including tuples. Both empty dictionaries and empty sets use `[]`. Each complete entry is validated before checking its key for uniqueness under [language equality](language.md#dictionaries-and-sets). A duplicate key or set element produces `E_INPUT` at the repeated entry, even when two distinct numbers round to the same floating-point key. For a single `dict str int` parameter, `[[["a",1],["a",2]]]` fails at `/0/1`. In `[[["a",true]]]` the invalid value is at `/0/0/1`. JSON output and counterexamples retain insertion order.
 
 The new integer types in 0.5.0-dev use unquoted decimal JSON numbers. For example, an argument of type `u64` accepts `[18446744073709551615]`. Clients that store all JSON numbers as binary64 can lose precision above 2⁵³ − 1. Use an integer-preserving JSON parser for input, output and counterexamples.
 
@@ -101,7 +107,7 @@ The client needs the same UTF-8 snapshot to recover line and column. The code de
 
 ## 4. Code generation interface
 
-`interface` returns an object with `v`, `module`, `uses`, `records`, and `functions` in source order. `uses` lists module names. Records contain `name` and `fields`; functions contain `name`, `args`, `ret`, `in`, and `out`. Fields and parameters are pairs of strings containing the name and type. An absent contract is `null` in the metadata. Contracts are serialized as canonical expressions. These metadata values are separate from program values.
+`interface` returns an object with `v`, `module`, `uses`, `records` and `functions`. A module declaring enums also includes `enums`, an array of objects such as `{"name":"State","members":["ready","busy","done"]}`. All lists preserve declaration order. `uses` lists module names. Records contain `name` and `fields`. Functions contain `name`, `args`, `ret`, `in` and `out`. Fields and parameters are pairs of strings containing the name and type. An absent contract is `null` in the metadata. Contracts are serialized as canonical expressions. These metadata values are separate from program values.
 
 ```json
 {"v":1,"module":"limits","uses":[],"records":[],"functions":[{"name":"clamp","args":[["x","int"],["lo","int"],["hi","int"]],"ret":"int","in":"<= lo hi","out":"== result if < x lo lo if > x hi hi x"}]}
@@ -165,13 +171,25 @@ All four functions in [the example](../examples/verification/composite.la) shoul
 
 | Values | Symbolic behavior |
 |---|---|
-| `range`, `pair`, records | Preserve bounds, field order, projections and nested types |
+| `range`, `pair`, tuples, records | Preserve bounds, component order, projections and nested types. Tuple indices are checked statically |
+| Enums | Limit each value to the member ordinals of its own declaration. Decode witnesses back to member names |
+| `dict`, `set` | Constrain unique keys, check growth and model insertion order. Compare contents independently of order |
 | `opt`, `res` | Check only the active payload. Guard each `match` arm by its constructor |
 | `str` | Model the permitted Unicode scalar values. Indexing yields an optional one-scalar string |
 | `bytes` | Model a sequence of values in 0 through 255. Packing and unpacking preserve the logical length and each octet |
 | `vec`, `array` | Model a logical length and typed elements. Equality ignores unused storage |
 
 The [SMT translation](../src/lamal/symbolic.py) restricts inputs to their declared types. It uses symbolic indexing for `at`, `concat`, `push` and `zip`, including the signed length limit. A `map` callback is checked at an arbitrary valid index, and its result is defined at every index. These operations have no fixed 32-element input limit.
+
+#### Dictionary and set contracts
+
+For length `n` the verifier constrains the positions `0 ≤ i < n`. Every key and value must be valid and keys at different positions must compare unequal. For example, `in > len s 2` on a `set bool` is `vacuous`. Two collections compare equal exactly when their sizes match and every entry of one has an equal entry in the other. A contract requiring a specific traversal order must compare `to_vec` results.
+
+Lookup uses the unique matching index, or `n` if every entry misses. This rule also determines `has`, replacement and removal. Removal shifts the following entries left. An insertion at `n` requires `n < 2147483647` to exclude `E_SIZE`. Replacing an existing entry requires no spare capacity. For example, `in has d k` is enough to prove that `put d k v` preserves length.
+
+Small literal searches can expand directly. For symbolic lengths the verifier uses quantified constraints, with independent lookup positions for each active `map` index. There is no assumed bound of 32 entries. Quantifiers over nested keys and large collections can lead to `unknown`. An incomplete solver result or a counterexample that cannot be replayed never counts as a proof. Run `./bin/lamal verify examples/v1/catalog.la` to check [four examples](../examples/v1/catalog.la).
+
+#### Iteration and resource limits
 
 `sum`, `sort`, `repeat`, `filter`, `find` and `fold` use finite expansion. The verifier checks that the current path implies at most 32 iterations per operation. It checks every partial sum, each callback precondition, and the early exit of `find`. When coverage cannot be established, the solver can still search for a counterexample on executions of up to four iterations. A successful search requires replay. Incomplete coverage always prevents `proved`. `unknown` can often be resolved by adding a meaningful length precondition or using a fixed-size array.
 

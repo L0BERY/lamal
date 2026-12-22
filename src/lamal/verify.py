@@ -3,10 +3,11 @@ from dataclasses import dataclass
 from time import monotonic
 
 from .diagnostics import Diagnostic
-from .ops import FLOATS, HIGHER, INTEGER_BOUNDS, MAX_INT
+from .ops import FLOATS, HIGHER, INTEGER_BOUNDS, KEYED, MAX_INT
 from .reference import execute
-from .symbolic import Unproved, Values, bounded, data, field, finite, fp_literal, left, payload, size, z3
-from .types import CALL_LIMIT
+from .symbolic import (Unproved, Values, bounded, data, entry_key, field, finite, fp_literal,
+                       indexed, left, payload, size, z3)
+from .types import CALL_LIMIT, tag
 
 UNROLL_LIMIT = 32
 
@@ -38,6 +39,8 @@ class Proof:
         self.bounds = []
         self.values = Values(self.visit)
         self.incomplete = []
+        self.map_indices = []
+        self.positions = {}
         self.term_sizes = {}
         for param in root.params:
             value = z3.Const(f"arg{param.uid}", self.values.sort(param.kind))
@@ -106,6 +109,80 @@ class Proof:
         self.fail_if(z3.Not(bounded(x, lo, hi)), path, "E_OVERFLOW", expr.span, name)
         return x
 
+    def position(self, kind, xs, key, upper=None):
+        """Find the unique matching entry or return the logical length."""
+        n = size(xs)
+
+        def matches(i):
+            return self.values.equal(kind.items[0], entry_key(kind, data(xs)[i]), key)
+
+        if upper is None:
+            length = z3.simplify(n)
+            if z3.is_int_value(length):
+                upper = length.as_long()
+        if upper is not None and upper <= UNROLL_LIMIT:
+            pos = n
+            for i in reversed(range(upper)):
+                pos = z3.If(z3.And(i < n, matches(i)), i, pos)
+            return z3.simplify(pos)
+
+        # A witness depends on every enclosing map index. A single free
+        # position shared across callbacks could exclude valid inputs.
+        indices = [i for i, _ in self.map_indices]
+        # Reuse the same search for e.g. a guarded put after has. Simplify
+        # the projection of a freshly constructed key/value pair first.
+        search = (kind, xs, z3.simplify(key), *indices)
+        if search in self.positions:
+            return self.positions[search]
+        if indices:
+            witness = z3.FreshFunction(*(i.sort() for i in indices), z3.IntSort())
+            pos = witness(*indices)
+        else:
+            pos = z3.FreshInt()
+        absent = indexed(n, lambda i: z3.Not(matches(i)))
+        rule = z3.If(pos == n, absent, z3.And(pos >= 0, pos < n, matches(pos)))
+        if indices:
+            active = z3.And(*(z3.And(i >= 0, i < length) for i, length in self.map_indices))
+            rule = z3.ForAll(indices, z3.Implies(active, rule))
+        self.bounds.append(rule)
+        self.positions[search] = pos
+        return pos
+
+    def update(self, kind, xs, pos, entry):
+        n = size(xs)
+        if kind.tag == "set":
+            # Equal elements may have different insertion orders inside.
+            pos_data = z3.If(pos == n, z3.Store(data(xs), pos, entry), data(xs))
+        else:
+            pos_data = z3.Store(data(xs), pos, entry)
+        return self.values.sort(kind).sequence(z3.If(pos == n, n + 1, n), pos_data)
+
+    def keyed(self, expr, args, path, name):
+        op = expr.op
+        if op in KEYED:
+            kind = expr.kind
+            xs = self.values.literal(kind, [])
+            for i, entry in enumerate(args):
+                pos = self.position(kind, xs, entry_key(kind, entry), i)
+                xs = self.update(kind, xs, pos, entry)
+            return xs
+        kind = expr.args[0].kind
+        xs, arg = args
+        key = entry_key(kind, arg) if op == "put" else arg
+        pos = self.position(kind, xs, key)
+        n = size(xs)
+        if op == "has":
+            return pos < n
+        if op == "lookup":
+            option = self.values.sort(expr.kind)
+            return z3.If(pos < n, option.left(field(data(xs)[pos], 1)), option.constructor(1)())
+        if op == "remove":
+            i = z3.FreshInt()
+            items = self.array_lambda(i, data(xs)[z3.If(i < pos, i, i + 1)])
+            return self.values.sort(kind).sequence(z3.If(pos < n, n - 1, n), items)
+        self.fail_if(pos == MAX_INT, path, "E_SIZE", expr.span, name)
+        return self.update(kind, xs, pos, arg)
+
     def expression(self, expr, env, path, name):
         self.visit()
         op, kind = expr.op, expr.kind
@@ -116,6 +193,8 @@ class Proof:
                 return self.values.literal(kind, bytes.fromhex(expr.value))
             if kind in FLOATS:
                 return fp_literal(kind, expr.value)
+            if tag(kind) == "enum":
+                return z3.IntVal(kind.fields.index(expr.value))
             return z3.BoolVal(expr.value) if kind == "bool" else z3.IntVal(expr.value)
         if op == "ref":
             return env[expr.value.uid]
@@ -143,7 +222,9 @@ class Proof:
             return (yield from self.iteration(expr, args, path, name))
         if op in ("vec", "array"):
             return self.values.literal(kind, args)
-        if op in ("pair", "record"):
+        if op in KEYED | {"has", "lookup", "put", "insert", "remove"}:
+            return self.keyed(expr, args, path, name)
+        if op in ("pair", "record", "tuple"):
             return self.values.sort(kind).product(*args)
         if op in ("some", "none", "ok", "err"):
             return self.values.sort(kind).constructor(int(op in ("none", "err")))(*args)
@@ -248,7 +329,9 @@ class Proof:
                 # callback, while the result binds that index for all elements.
                 i = z3.FreshInt()
                 start = len(self.incomplete)
+                self.map_indices.append((i, n))
                 result = yield expr, [data(xs)[i]], z3.And(path, i >= 0, i < n)
+                self.map_indices.pop()
                 # Exclude an input from replay if ANY valid index requires
                 # truncation, even when the violation is outside this map.
                 if len(self.incomplete) > start:
@@ -343,13 +426,26 @@ class Proof:
             stack.append((callee, self.frame(callee, args, path)))
             value = None
 
-    def model(self, condition):
+    def model(self, condition, *, prefer_small=False):
         self.check_time()
         solver = z3.Solver()
         solver.add(*self.bounds, condition)
         ms = int((self.deadline - monotonic()) * 1000)
         if ms <= 0:
             raise Unproved("timeout")
+        if prefer_small:
+            # One witness establishes non-vacuity. Give the quantified
+            # uniqueness rules a small model to try, then retry unrestricted
+            # before ever declaring a domain empty.
+            small = [size(arg) <= 2 for param, arg in zip(self.root.params, self.args)
+                     if tag(param.kind) in KEYED]
+            if small:
+                solver.set(timeout=min(ms, 80))
+                if solver.check(*small) == z3.sat:
+                    self.check_time()
+                    return solver.model()
+                self.check_time()
+                ms = max(1, int((self.deadline - monotonic()) * 1000))
         solver.set(timeout=ms)
         answer = solver.check()
         self.check_time()
@@ -407,7 +503,7 @@ class Proof:
                 return self.replay(failure, flags)
         if self.incomplete and self.model(incomplete) is not None:
             raise Unproved(f"iteration bound exceeds {UNROLL_LIMIT}")
-        if not z3.is_true(self.domain) and self.model(self.domain) is None:
+        if not z3.is_true(self.domain) and self.model(self.domain, prefer_small=True) is None:
             return Result("vacuous", Diagnostic("E_VACUOUS", self.root.steps[0].span,
                                                 fn=self.root.qualified))
         return Result("proved")

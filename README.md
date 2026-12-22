@@ -159,6 +159,15 @@ printf '[[{"price":9,"units":3},{"price":5,"units":1}]]\n' | ./bin/lamal run exa
 
 The result is `32`. Try changing a price to `101` to see how the program reports an invalid field.
 
+The [catalog example](examples/v1/catalog.la) uses an enum as a dictionary key, a set of states and a tuple containing values of three types. Try updating a count and checking all four contracts.
+
+```sh
+printf '[[["busy",2]],"busy",5]\n' | ./bin/lamal run examples/v1/catalog.la --entry update
+./bin/lamal verify examples/v1/catalog.la
+```
+
+The update returns `[["busy",5]]`. A missing key would be appended. See the [collection rules](docs/language.md#dictionaries-and-sets) and [JSON formats](docs/protocol.md).
+
 ## Design and tooling
 
 | Feature | What it gives you |
@@ -168,6 +177,8 @@ The result is `32`. Try changing a price to `101` to see how the program reports
 | [Floating-point arithmetic](docs/language.md#floating-point-precision) | Use finite `f32` and `f64` values. Each operation rounds to its declared precision, including in [contract proofs](docs/protocol.md#floating-point-contracts). |
 | [Binary data](examples/v1/precision.la) | Write `bytes "00ff"` for two octets. Pack and unpack `u8` collections and exchange binary values as JSON arrays. |
 | Records, pairs, ranges, `opt` and `res` | Express valid inputs, missing values and recoverable errors in the type system. |
+| [Enums and tuples](docs/language.md#enums-and-tuples) | Declare named alternatives with `enum` and select a tuple component with `nth`. |
+| [Dictionaries and sets](examples/v1/catalog.la) | Use `lookup` for optional values and `has` for membership. Updates preserve the original collection. |
 | Strings, arrays and vectors | Process Unicode text and collections with `map`, `filter`, `fold`, `find` and `sort`. |
 | Local modules | Import a neighboring `limits.la` with `use limits` and call `(limits.clamp x 0 100)`. |
 | Machine-readable tools | Use `interface`, `holes` and `fill` to integrate a model. JSON diagnostics include source locations. |

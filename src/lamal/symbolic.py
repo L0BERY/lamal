@@ -2,8 +2,8 @@
 from itertools import count
 import struct
 
-from .ops import FLOATS, INTEGER_BOUNDS, MAX_INT, MIN_INT
-from .types import tag
+from .ops import FLOATS, INTEGER_BOUNDS, KEYED, MAX_INT, MIN_INT
+from .types import entry_type, tag
 
 try:
     import z3
@@ -22,6 +22,8 @@ def bounded(value, lo=MIN_INT, hi=MAX_INT):
 def item_type(kind):
     if kind == "bytes":
         return "u8"
+    if tag(kind) in KEYED:
+        return entry_type(kind)
     return "codepoint" if kind == "str" else kind.items[0]
 
 
@@ -46,6 +48,10 @@ def data(value):
 
 def field(value, index):
     return value.sort().accessor(0, index)(value)
+
+
+def entry_key(kind, entry):
+    return field(entry, 0) if kind.tag == "dict" else entry
 
 
 def left(value):
@@ -76,14 +82,14 @@ class Values:
 
     def sort(self, kind):
         t = tag(kind)
-        if t in INTEGER_BOUNDS or t in ("range", "codepoint"):
+        if t in INTEGER_BOUNDS or t in ("range", "enum", "codepoint"):
             return z3.IntSort()
         if t == "bool":
             return z3.BoolSort()
         if t in FLOATS:
             return z3.Float32() if t == "f32" else z3.Float64()
         # fix and to_vec only change the static length constraint.
-        sequence = t in ("vec", "array", "str", "bytes")
+        sequence = t in ("vec", "array", "str", "bytes", "set", "dict")
         key = ("sequence", item_type(kind)) if sequence else kind
         if key in self.sorts:
             return self.sorts[key]
@@ -123,30 +129,55 @@ class Values:
             return z3.And(finite(x), z3.Not(z3.And(z3.fpIsZero(x), z3.fpIsNegative(x))))
         if t == "range":
             return bounded(x, *kind.numbers)
+        if t == "enum":
+            return bounded(x, 0, len(kind.fields) - 1)
         if t == "bool":
             return z3.BoolVal(True)
         if t == "codepoint":
             return z3.Or(x == 9, x == 10, x == 13, bounded(x, 32, 0xd7ff),
                          bounded(x, 0xe000, 0x10ffff))
-        if t in ("record", "pair"):
+        if t in ("record", "pair", "tuple"):
             return z3.And(*(self.valid(k, field(x, i)) for i, k in enumerate(kind.items)))
         if t in ("opt", "res"):
             return z3.If(left(x), self.valid(kind.items[0], payload(x, 0)),
                          True if t == "opt" else self.valid(kind.items[1], payload(x, 1)))
         n = z3.IntVal(kind.numbers[0]) if t == "array" else size(x)
         length = size(x) == n if t == "array" else bounded(n, 0, MAX_INT)
-        return z3.And(length, indexed(n, lambda i: self.valid(item_type(kind), data(x)[i])))
+        valid = indexed(n, lambda i: self.valid(item_type(kind), data(x)[i]))
+        if t in KEYED:
+            # Give the solver the finite domain bound directly. Inferring it
+            # from the quantified uniqueness rule alone can require enumeration.
+            key_type = kind.items[0]
+            if key_type == "bool":
+                length = z3.And(length, n <= 2)
+            elif tag(key_type) == "enum":
+                length = z3.And(length, n <= len(key_type.fields))
+            elif tag(key_type) == "range":
+                lo, hi = key_type.numbers
+                length = z3.And(length, n <= hi - lo + 1)
+            elif key_type == "u8":
+                length = z3.And(length, n <= 256)
+
+            def distinct(i):
+                key = entry_key(kind, data(x)[i])
+                return indexed(i, lambda j: z3.Not(self.equal(
+                    kind.items[0], key, entry_key(kind, data(x)[j]))))
+            # Small models need only a few direct comparisons. Retain the
+            # quantified rule for the entire domain above this threshold.
+            small = z3.And(*(z3.Implies(i < n, distinct(z3.IntVal(i))) for i in range(1, 4)))
+            return z3.And(length, valid, z3.If(n <= 4, small, indexed(n, distinct)))
+        return z3.And(length, valid)
 
     def equal(self, kind, x, y):
         self.visit()
         t = tag(kind)
         if x.eq(y):
             return z3.BoolVal(True)
-        if t in INTEGER_BOUNDS or t in ("bool", "range", "codepoint"):
+        if t in INTEGER_BOUNDS or t in ("bool", "range", "enum", "codepoint"):
             return x == y
         if t in FLOATS:
             return z3.fpEQ(x, y)
-        if t in ("pair", "record"):
+        if t in ("pair", "record", "tuple"):
             return z3.And(*(self.equal(k, field(x, i), field(y, i))
                             for i, k in enumerate(kind.items)))
         if t in ("opt", "res"):
@@ -157,6 +188,12 @@ class Values:
         # A literal on either side fixes the number of equality obligations.
         if z3.is_int_value(z3.simplify(size(y))):
             n = size(y)
+        if t in KEYED:
+            # With unique keys and equal cardinalities, inclusion suffices.
+            def present(i):
+                return z3.Not(indexed(n, lambda j: z3.Not(self.equal(
+                    item_type(kind), data(x)[i], data(y)[j]))))
+            return z3.And(size(x) == size(y), indexed(n, present))
         return z3.And(size(x) == size(y),
                       indexed(n, lambda i: self.equal(item_type(kind), data(x)[i], data(y)[i])))
 
@@ -179,6 +216,11 @@ class Values:
             return z3.is_true(v)
 
         t = tag(kind)
+        if t == "enum":
+            index = integer(x)
+            if not 0 <= index < len(kind.fields):
+                raise Unproved("invalid enum model")
+            return kind.fields[index]
         if t in INTEGER_BOUNDS or t in ("range", "codepoint"):
             return integer(x)
         if t in FLOATS:
@@ -191,7 +233,7 @@ class Values:
             return struct.unpack(">f" if t == "f32" else ">d", bits.as_long().to_bytes(width, "big"))[0]
         if t == "bool":
             return boolean(x)
-        if t in ("pair", "record"):
+        if t in ("pair", "record", "tuple"):
             parts = [self.decode(model, k, field(x, i)) for i, k in enumerate(kind.items)]
             return dict(zip(kind.fields, parts, strict=True)) if t == "record" else parts
         if t in ("opt", "res"):

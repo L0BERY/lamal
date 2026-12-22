@@ -14,7 +14,7 @@ _Static_assert(FLT_RADIX == 2 && FLT_MANT_DIG == 24 && DBL_MANT_DIG == 53 &&
                "lamal requires native binary32 and binary64 arithmetic");
 
 enum Kind { K_INT, K_I64, K_U8, K_U32, K_U64, K_F32, K_F64, K_BOOL, K_RANGE, K_STR, K_BYTES,
-            K_OPT, K_RES, K_PAIR, K_RECORD, K_ARRAY, K_VEC };
+            K_OPT, K_RES, K_PAIR, K_RECORD, K_ARRAY, K_VEC, K_TUPLE, K_ENUM, K_DICT, K_SET };
 
 typedef struct {
     enum Kind kind;
@@ -149,6 +149,43 @@ static Value variant(int type, int side, const Value *payload) {
     return v;
 }
 
+static enum Kind kind_of(int type);
+static bool equal(Value x, Value y);
+
+static Value entry_key(const Object *xs, Value entry) {
+    return kind_of(xs->type) == K_DICT ? entry.obj->items[0] : entry;
+}
+
+/* The logical length is also the insertion position for a missing key. */
+static size_t position(const Object *xs, Value key) {
+    for (size_t i = 0; i < xs->len; ++i)
+        if (equal(entry_key(xs, xs->items[i]), key)) return i;
+    return xs->len;
+}
+
+/* Only for literals with preallocated storage and no aliases. */
+static void add_entry(Object *xs, Value entry) {
+    size_t i = position(xs, entry_key(xs, entry));
+    if (i == xs->len) xs->items[xs->len++] = retain(entry);
+    else if (kind_of(xs->type) == K_DICT) move_to(&xs->items[i], retain(entry));
+}
+
+/* NULL removes an entry. Operations on existing values never mutate them. */
+static Value change_entry(Value x, size_t i, const Value *entry) {
+    Object *xs = x.obj;
+    bool found = i < xs->len;
+    if ((!entry && !found) || (entry && found && kind_of(xs->type) == K_SET))
+        return retain(x);
+    size_t count = entry ? xs->len + !found : xs->len - 1;
+    Value result = sequence(xs->type, count);
+    if (!result.obj) return result;
+    for (size_t j = 0; j < count; ++j) {
+        Value item = entry && j == i ? *entry : xs->items[j + (!entry && j >= i)];
+        result.obj->items[j] = retain(item);
+    }
+    return result;
+}
+
 static bool equal(Value x, Value y) {
     if (x.n != y.n) return false;
     Object *a = x.obj, *b = y.obj;
@@ -157,6 +194,16 @@ static bool equal(Value x, Value y) {
     if (a->octets && a->len) return !memcmp(a->octets, b->octets, a->len);
     if (a->ints && a->len) return !memcmp(a->ints, b->ints, a->len * sizeof(int32_t));
     if (a->data) return a->bytes == b->bytes && !memcmp(a->data, b->data, a->bytes);
+    enum Kind kind = kind_of(a->type);
+    if (kind == K_SET || kind == K_DICT) {
+        for (size_t i = 0; i < a->len; ++i) {
+            size_t j = position(b, entry_key(a, a->items[i]));
+            if (j == b->len) return false;
+            if (kind == K_DICT && !equal(a->items[i].obj->items[1], b->items[j].obj->items[1]))
+                return false;
+        }
+        return true;
+    }
     for (size_t i = 0; i < a->len; ++i)
         if (!equal(a->items[i], b->items[i])) return false;
     return true;

@@ -7,7 +7,7 @@ from ..diagnostics import Diagnostic, ROOT
 from ..ir import Branch, Function, Jump, Return
 from ..ir.verify import verify, require
 from ..ops import SCALARS
-from ..types import CALL_LIMIT, Compound, tag
+from ..types import CALL_LIMIT, Compound, entry_type, tag
 
 
 def layout(functions):
@@ -22,7 +22,9 @@ def layout(functions):
                 types[item] = len(types)
                 if item == "bytes":
                     pending.append("u8")
-                if isinstance(item, Compound):
+                if tag(item) == "dict":
+                    pending.append(entry_type(item))
+                elif isinstance(item, Compound):
                     pending.extend(reversed(item.items))
 
     for fn in functions.values():
@@ -39,11 +41,16 @@ def descriptors(types):
     yield "static const Type types[] = {"
     for t in types:
         fields = [f".kind=K_{tag(t).upper()}"]
-        if tag(t) == "record":
-            keys = ", ".join(map(string, t.fields))
-            ids = ", ".join(str(types[k]) for k in t.items)
-            fields.extend([f".count={len(t.items)}", f".names=(const char *const[]){{{keys}}}",
-                           f".fields=(const int[]){{{ids}}}"])
+        if tag(t) in ("record", "tuple", "enum"):
+            fields.append(f".count={len(t.fields) or len(t.items)}")
+            if t.fields:
+                keys = ", ".join(map(string, t.fields))
+                fields.append(f".names=(const char *const[]){{{keys}}}")
+            if t.items:
+                ids = ", ".join(str(types[k]) for k in t.items)
+                fields.append(f".fields=(const int[]){{{ids}}}")
+        elif tag(t) == "dict":
+            fields.append(f".a={types[entry_type(t)]}")
         elif t == "bytes":
             fields.append(f".a={types['u8']}")
         elif tag(t) == "range":

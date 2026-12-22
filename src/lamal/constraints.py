@@ -1,7 +1,7 @@
 """Structural type constraints for incomplete expressions."""
 from .diagnostics import Diagnostic
-from .ops import FIXED_ITEMS, SEQUENCES
-from .types import Compound, Expr, Variable, spelling, tag
+from .ops import FIXED_ITEMS, KEYED, SEQUENCES
+from .types import Compound, Expr, Variable, entry_type, spelling, tag
 
 
 def mismatch(node, expected, actual):
@@ -11,7 +11,7 @@ def mismatch(node, expected, actual):
 def complete(kind):
     if isinstance(kind, Variable):
         return False
-    if isinstance(kind, Compound) and kind.tag != "record":
+    if isinstance(kind, Compound) and kind.tag not in ("record", "enum"):
         return all(complete(t) for t in kind.items)
     return True
 
@@ -25,6 +25,7 @@ class Constraints:
         self.bindings = {}
         self.restrictions = {}
         self.maps = []
+        self.keys = []
 
     def add(self, node, expected, scope):
         i = len(self.holes)
@@ -41,7 +42,7 @@ class Constraints:
     def resolve(self, kind):
         kind = self.head(kind)
         # Records have nominal, fully declared types, possibly very deep.
-        if not isinstance(kind, Compound) or kind.tag == "record":
+        if not isinstance(kind, Compound) or kind.tag in ("record", "enum"):
             return kind
         return Compound(kind.tag, tuple(self.resolve(t) for t in kind.items), kind.numbers)
 
@@ -62,8 +63,8 @@ class Constraints:
                 self.bind(node, a, b)
             elif isinstance(b, Variable):
                 self.bind(node, b, a)
-            elif (isinstance(a, Compound) and a.tag != "record" and
-                  a.tag == tag(b) and a.numbers == b.numbers):
+            elif (isinstance(a, Compound) and a.tag not in ("record", "enum") and
+                  a.tag == tag(b) and a.numbers == b.numbers and len(a.items) == len(b.items)):
                 pending.extend(zip(reversed(a.items), reversed(b.items), strict=True))
             else:
                 mismatch(node, spelling(self.resolve(expected), self.module),
@@ -81,7 +82,7 @@ class Constraints:
                 if item is not None and element is not None:
                     self.unify(node, item, element)
                 item = element or item
-            if allowed & SEQUENCES:
+            if allowed & (SEQUENCES | KEYED):
                 item = item or Variable()
             if allowed == {"vec"}:
                 self.bind(node, kind, Compound("vec", (item,)))
@@ -97,6 +98,11 @@ class Constraints:
 
         if tag(kind) not in allowed:
             mismatch(node, "|".join(sorted(allowed)), spelling(kind, self.module))
+        if tag(kind) in KEYED:
+            element = entry_type(kind)
+            if item is not None:
+                self.unify(node, item, element)
+            return element
         if tag(kind) in SEQUENCES or kind in FIXED_ITEMS:
             element = FIXED_ITEMS[kind] if kind in FIXED_ITEMS else kind.items[0]
             if item is not None:
@@ -105,6 +111,16 @@ class Constraints:
                 else:
                     self.unify(node, Compound(kind.tag, (item,), kind.numbers), kind)
             return element
+
+    def key(self, node, kind):
+        self.require(node, kind, KEYED)
+        if isinstance(kind, Compound):
+            return kind.items[0]
+        # A later operand can determine whether remove operates on a set
+        # or a dictionary. In both cases the key type must still agree.
+        key = Variable()
+        self.keys.append((node, kind, key))
+        return key
 
     def mapped(self, node, source, item, output):
         source = self.head(source)
@@ -136,6 +152,19 @@ class Constraints:
                 family = shapes.setdefault(result, {output: result})
                 self.unify(node, source, family.setdefault(item, source))
                 shapes[self.head(source)] = family
+
+        keys = {}
+        for node, source, key in self.keys:
+            kind = self.head(source)
+            if isinstance(kind, Variable):
+                _, element, _ = self.restrictions[kind]
+                if tag(self.head(element)) == "pair" or isinstance(self.head(element), Variable):
+                    self.unify(node, key, keys.setdefault(kind, key))
+                    continue
+                # Only a set can expose a non-pair element via to_vec.
+                self.unify(node, source, Compound("set", (element,)))
+                kind = self.head(source)
+            self.unify(node, kind.items[0], key)
 
     def diagnostics(self):
         self.finish_sequences()

@@ -73,5 +73,14 @@
   {"id":"f32_cast_overflow","source":"fn f32 f f64 x return f32 x","phase":"run","args":[1e100],"error":"E_OVERFLOW","since":"0.5"},
   {"id":"short_hex","source":"fn bytes f return bytes \"abc\"","phase":"check","error":"E_LITERAL","since":"0.5"},
   {"id":"bytes_binary","source":"fn bytes f bytes b return concat bytes \"00ff\" b","phase":"run","args":[[0,128]],"value":[0,255,0,128],"since":"0.5"},
-  {"id":"bytes_at","source":"fn opt u8 f bytes b return at b 1","phase":"run","args":[[0,255]],"value":{"some":255},"since":"0.5"}
+  {"id":"bytes_at","source":"fn opt u8 f bytes b return at b 1","phase":"run","args":[[0,255]],"value":{"some":255},"since":"0.5"},
+  {"id":"tuple_select","source":"fn str f [tuple int str bool] t return nth 1 t","phase":"run","args":[[5,"hi",false]],"value":"hi","since":"0.5"},
+  {"id":"tuple_index","source":"fn int f return nth 2 [tuple 1 2]","phase":"check","error":"E_RANGE","since":"0.5"},
+  {"id":"enum_member","source":"enum Mode idle active fn Mode f return (Mode active)","phase":"run","args":[],"value":"active","since":"0.5"},
+  {"id":"enum_nominal","source":"enum A x enum B x fn A f return (B x)","phase":"check","error":"E_TYPE","since":"0.5"},
+  {"id":"set_unique","source":"fn set int f set int s return insert remove s 2 3","phase":"run","args":[[2,1,3]],"value":[1,3],"since":"0.5"},
+  {"id":"set_order","source":"fn bool f return == [set int 1 1 2] [set int 2 1]","phase":"run","args":[],"value":true,"since":"0.5"},
+  {"id":"dict_replace","source":"fn dict int bool f return put [dict int bool 3 true 1 true] 3 false","phase":"run","args":[],"value":[[3,false],[1,true]],"since":"0.5"},
+  {"id":"dict_absent","source":"fn opt int f return lookup [dict bool int] true","phase":"run","args":[],"value":{"none":true},"since":"0.5"},
+  {"id":"dict_odd","source":"fn dict int int f return [dict int int 1]","phase":"check","error":"E_LENGTH","since":"0.5"}
 ]

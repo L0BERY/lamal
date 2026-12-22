@@ -1,9 +1,10 @@
 """Independent tree interpreter for differential testing, never used for codegen."""
 from . import floating
 from .diagnostics import Diagnostic
-from .ops import FLOATS, INTEGER_BOUNDS, MAX_INT, HIGHER, valid_string
-from .types import CALL_LIMIT, Expr, Program, tag
+from .ops import FLOATS, INTEGER_BOUNDS, KEYED, MAX_INT, HIGHER, valid_string
+from .types import CALL_LIMIT, Expr, Program, entry_type, tag
 from .check import constant, construct
+from .values import Keyed, equal
 
 
 def validate(value, kind, path):
@@ -12,6 +13,12 @@ def validate(value, kind, path):
     pending = [(value, kind, path, result, 0)]
     while pending:
         v, t, where, parent, key = pending.pop()
+        if t is None:
+            # Validate uniqueness after rounding and validating each child.
+            if parent.position(parent.key(v[key])) != len(parent):
+                raise Diagnostic("E_INPUT", path=where)
+            parent.append(v[key])
+            continue
         op = tag(t)
         if op in INTEGER_BOUNDS or op == "range":
             lo, hi = t.numbers if op == "range" else INTEGER_BOUNDS[op]
@@ -27,16 +34,27 @@ def validate(value, kind, path):
         elif (op == "bool" and type(v) is bool) or (op == "str" and valid_string(v)):
             parent[key] = v
             continue
-        elif op in ("vec", "array", "pair", "bytes") and isinstance(v, list):
+        elif op == "enum" and isinstance(v, str) and v in t.fields:
+            parent[key] = v
+            continue
+        elif op in KEYED and isinstance(v, list) and len(v) <= MAX_INT:
+            parent[key] = result_items = Keyed(op)
+            slots = [None] * len(v)
+            element = entry_type(t)
+            for i in reversed(range(len(v))):
+                pending.append((slots, None, f"{where}/{i}", result_items, i))
+                pending.append((v[i], element, f"{where}/{i}", slots, i))
+            continue
+        elif op in ("vec", "array", "pair", "tuple", "bytes") and isinstance(v, list):
             length = len(v)
             if op == "array":
                 length = t.numbers[0]
-            elif op == "pair":
-                length = 2
+            elif op in ("pair", "tuple"):
+                length = len(t.items)
             if len(v) == length <= MAX_INT:
                 parent[key] = items = [None] * length
                 for i in reversed(range(length)):
-                    child = "u8" if op == "bytes" else t.items[i if op == "pair" else 0]
+                    child = "u8" if op == "bytes" else t.items[i if op in ("pair", "tuple") else 0]
                     pending.append((v[i], child, f"{where}/{i}", items, i))
                 continue
         elif op == "record" and isinstance(v, dict) and v.keys() == set(t.fields):
@@ -57,28 +75,6 @@ def validate(value, kind, path):
                 continue
         raise Diagnostic("E_INPUT", path=where)
     return result[0]
-
-
-def equal(left, right, check=None):
-    """Compare same-type values, including deeply nested records and variants."""
-    pending = [(left, right)]
-    while pending:
-        if check:
-            check()
-        a, b = pending.pop()
-        if a is b:
-            continue
-        if isinstance(a, dict):
-            if a.keys() != b.keys():
-                return False
-            pending.extend((a[k], b[k]) for k in a)
-        elif isinstance(a, list):
-            if len(a) != len(b):
-                return False
-            pending.extend(zip(a, b))
-        elif a != b:
-            return False
-    return True
 
 
 def _iterate(expr, args):
@@ -112,7 +108,7 @@ def _eval(expr: Expr, env, check):
         return constant(expr)
     if op == "ref":
         return env[expr.value.uid]
-    if op in HIGHER | {"call", "pair", "record", "none", "some", "ok", "err", "array", "vec"}:
+    if op in HIGHER | KEYED | {"call", "pair", "tuple", "record", "none", "some", "ok", "err", "array", "vec"}:
         args = []
         for child in expr.args:
             args.append((yield from _eval(child, env, check)))
@@ -122,9 +118,9 @@ def _eval(expr: Expr, env, check):
             if check and op in ("map", "filter"):
                 check(len(args[-1]))
             return (yield from _iterate(expr, args))
-        if check and op in ("array", "vec"):
+        if check and op in ("array", "vec", "set", "dict", "tuple"):
             check(len(args))
-        return construct(op, expr.kind, args)
+        return construct(op, expr.kind, args, check)
     x = yield from _eval(expr.args[0], env, check)
     if op == "match":
         key, payload = next(iter(x.items()))
@@ -140,6 +136,10 @@ def _eval(expr: Expr, env, check):
         return {"some": x} if lo <= x <= hi else {"none": True}
     if op == "fix":
         return {"some": x} if len(x) == expr.kind.items[0].numbers[0] else {"none": True}
+    if op == "to_vec" and isinstance(x, Keyed):
+        if check:
+            check(len(x))
+        return list(x)
     if op in ("wide", "to_vec", "to_bytes"):
         return x
     if op == "cast":
@@ -181,6 +181,27 @@ def _eval(expr: Expr, env, check):
     if op == "not":
         return not x
     y = yield from _eval(expr.args[1], env, check)
+    if op in ("has", "lookup", "put", "insert", "remove"):
+        i = x.position(y[0] if op == "put" else y, check)
+        found = i < len(x)
+        if op == "has":
+            return found
+        if op == "lookup":
+            return {"some": x[i][1]} if found else {"none": True}
+        if (op == "remove" and not found) or (op == "insert" and found):
+            return x
+        if not found and len(x) == MAX_INT:
+            raise Diagnostic("E_SIZE", expr.span)
+        if check:
+            check(len(x) + (not found))
+        result = Keyed(expr.kind.tag, x)
+        if op == "remove":
+            del result[i]
+        elif found:
+            result[i] = y
+        else:
+            result.append(y)
+        return result
     if expr.kind in FLOATS and op in floating.OPERATIONS:
         return float_operation(expr, op, x, y)
     match op:

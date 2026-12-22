@@ -192,6 +192,22 @@ def check(work, fast):
     count += allocation_failures(exe, b"[[0,255,256],1.0]", (3, "E_INPUT"))
     require(run(exe, b"[[],18446744073709551616.0]"), 3, "E_OVERFLOW")
     require(run(exe, b"[[],-0.5]"), 0, None, [[0, 255, 128], 0])
+
+    collections = """
+        enum State busy free
+        fn [tuple set str opt str] main dict State str d
+        let set str names [set str "a" "b" "a"]
+        let dict State str next put remove d (State free) (State busy) "new"
+        return [tuple insert remove names "a" "c" lookup next (State busy)]
+    """
+    graph = lower_project(session.analyze(path, raw=collections.encode()))
+    if fast:
+        graph = optimize(graph)
+    compile_native(exe, FAULTS + emit_graph(graph, "memory.main", fast=fast))
+    count += allocation_failures(exe, b'[[["free","x"],["busy","y"]]]',
+                                 (0, None, [["b", "c"], {"some": "new"}]))
+    for bad in (b'[[["busy","x"],["busy","y"]]]', b'[[["invalid","x"]]]'):
+        count += allocation_failures(exe, bad, (3, "E_INPUT"))
     print(f"ASan/LSan/UBSan passed (optimized={fast}). All 8 runtime errors, E_INPUT, E_TEST, {count} allocation failures.")
 
 

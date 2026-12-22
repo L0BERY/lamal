@@ -28,6 +28,53 @@ class Verification(ProjectTest):
             self.assertEqual(ctx.exception.span, result.diagnostic.span)
         return result
 
+    def test_enum_and_tuple_domain(self):
+        prefix = "enum Color red blue fn [tuple Color int] main [tuple Color int] t "
+        self.prove(prefix + "return [tuple nth 0 t nth 1 t] out == result t", "proved")
+        bad = self.prove(prefix + "return t out == nth 0 result (Color red)",
+                         "counterexample", "E_OUT")
+        self.assertEqual(bad.diagnostic.info["args"][0][0], "blue")
+        self.prove(prefix + "in and != nth 0 t (Color red) != nth 0 t (Color blue) return t",
+                   "vacuous")
+
+    def test_dict_lookup_and_growth(self):
+        self.prove("fn dict int int main dict int int d int k v in < len d 100 "
+                   "return put d k v out == lookup result k some v", "proved")
+        self.prove("fn dict int int main dict int int d int k v in has d k "
+                   "return put d k v out == len result len d", "proved")
+        self.prove("fn bool main int k return == [dict int int k 0 k 1] [dict int int k 1] "
+                   "out result", "proved")
+        self.prove("fn bool main dict bool int d in == len d 1 return has d true out result",
+                   "counterexample", "E_OUT")
+        self.prove("enum Key a b fn int main dict Key int d in > len d 2 return 0", "vacuous")
+
+    def test_set_membership_order_and_cardinality(self):
+        self.prove("fn set int main set int s int k return remove s k out not has result k",
+                   "proved")
+        self.prove("fn set int main set int s int k in < len s 100 return insert s k "
+                   "out has result k", "proved")
+        self.prove("fn bool main int a b return == [set int a b] [set int b a] out result",
+                   "proved")
+        self.prove("fn int main int a b return len [set int a b] out == result if == a b 1 2",
+                   "proved")
+        self.prove("fn int main set bool s in == len s 3 return 0", "vacuous")
+        # A failed search for a smaller witness must not imply vacuity.
+        self.prove("fn int main set int s in == len s 3 return len s out == result 3", "proved")
+        self.prove("fn int main set int s in == len s 3 return len s out <= result 2",
+                   "counterexample", "E_OUT")
+        bad = self.prove("fn set int main set int s in == s [set int 1 2] return s "
+                         "out == to_vec result [vec int 1 2]", "counterexample", "E_OUT")
+        self.assertEqual(bad.diagnostic.info["args"], [[2, 1]])
+
+    def test_independent_membership_in_map(self):
+        # A shared position across both callbacks would incorrectly exclude
+        # this input, making the false postcondition appear safe.
+        source = ("fn bool present set int s return has s 1 "
+                  "fn array 2 bool main return map present "
+                  "[array 2 set int [set int 0 1] [set int 1]] ")
+        self.prove(source + "out == result [array 2 bool true true]", "proved")
+        self.prove(source + "out false", "counterexample", "E_OUT")
+
     def test_strong_and_weak_contracts(self):
         path = ROOT / "examples/core/clamp.la"
         self.assertEqual(json.loads(cli("verify", path).stdout),

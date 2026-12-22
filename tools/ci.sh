@@ -24,6 +24,7 @@ PY
 ./bin/lamal verify examples/verification/composite.la
 ./bin/lamal test examples/verification/composite.la -O2
 ./bin/lamal verify examples/v1/precision.la
+./bin/lamal verify examples/v1/catalog.la
 for sample in bench/native/*.la bench/collections/*.la; do
     ./bin/lamal test "$sample" -O2
 done

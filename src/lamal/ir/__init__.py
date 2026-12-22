@@ -70,6 +70,7 @@ EXITS = {
     "div": ("E_DIV_ZERO", "E_OVERFLOW"), "mod": ("E_DIV_ZERO",),
     "in": ("E_IN",), "assert": ("E_ASSERT",), "out": ("E_OUT",),
     "push": ("E_SIZE",), "concat": ("E_SIZE",), "sum": ("E_OVERFLOW",),
+    "put": ("E_SIZE",), "insert": ("E_SIZE",),
     "map": ("E_CALL_DEPTH",), "filter": ("E_CALL_DEPTH",),
     "fold": ("E_CALL_DEPTH",), "find": ("E_CALL_DEPTH",),
     "repeat": ("E_COUNT", "E_CALL_DEPTH"),

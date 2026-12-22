@@ -1,9 +1,10 @@
 // lamal 1.0 draft. Lark, parser="lalr", lexer="basic".
 // UTF-8, lexemic boundaries, qualified names and limits see docs/language.md.
 // Restrictions on types and constants in the test are checked after analysis.
-start: use_decl* (record | function)+
+start: use_decl* (record | enumeration | function)+
 use_decl: "use" NAME
 record: "type" CLASS group+
+enumeration: "enum" CLASS NAME+
 group: type NAME+
 function: "fn" type NAME group* pre? (binding | assertion)* ret post? test*
 pre: "in" expr
@@ -18,6 +19,7 @@ failure: "fails" ERROR
      | "range" NUMBER NUMBER
      | "array" NUMBER type | "vec" type | "opt" type
      | "pair" type type | "res" type type
+     | "dict" type type | "set" type | "[" "tuple" type type+ "]"
 
 ?expr: NUMBER | REAL | STRING | "true" | "false" | NAME | "result" | "?"
      | unary expr
@@ -26,11 +28,16 @@ failure: "fails" ERROR
      | "(" function_name expr* ")"                  -> call
      | "(" record_name expr* ")"                    -> construct
      | "field" NAME expr
+     | "nth" NUMBER expr
+     | "put" expr expr expr
      | "bound" NUMBER NUMBER NUMBER
      | "fit" NUMBER NUMBER expr
      | "fix" NUMBER expr
      | "[" "vec" type expr* "]"                     -> vector
      | "[" "array" NUMBER type expr* "]"            -> array
+     | "[" "tuple" expr expr+ "]"                   -> tuple
+     | "[" "dict" type type expr* "]"               -> dictionary
+     | "[" "set" type expr* "]"                     -> set
      | "none" type | "ok" type type expr | "err" type type expr
      | "match" expr "some" type NAME expr "none" expr
      | "match" expr "ok" type NAME expr "err" type NAME expr
@@ -43,6 +50,7 @@ unary: numeric_type | "bytes" | "not" | "wide" | "first" | "second" | "some" | "
 binary: "+" | "-" | "*" | "div" | "mod" | "min" | "max"
       | "<" | "<=" | ">" | ">=" | "==" | "!=" | "and" | "or"
       | "pair" | "at" | "push" | "concat" | "zip"
+      | "has" | "lookup" | "insert" | "remove"
 higher: "map" | "filter" | "find"
 function_name: NAME | QNAME
 record_name: CLASS | QCLASS

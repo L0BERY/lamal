@@ -14,11 +14,12 @@ INTEGER_BOUNDS = {
 INTEGERS = frozenset(INTEGER_BOUNDS)
 FLOATS = frozenset(FORMATS)
 NUMBERS = INTEGERS | FLOATS
-SCALARS = NUMBERS | {"bool", "range"}
+SCALARS = NUMBERS | {"bool", "range", "enum"}
+KEYED = {"dict", "set"}
 FIXED_ITEMS = {"str": "str", "bytes": "u8"}
 
 UNARY = set("not wide first second some len to_vec sum sort bytes".split()) | NUMBERS
-BINARY = set("+ - * div mod min max < <= > >= == != and or pair at push concat zip".split())
+BINARY = set("+ - * div mod min max < <= > >= == != and or pair at push concat zip has lookup insert remove".split())
 ARITHMETIC = {"+", "-", "*", "div", "mod", "min", "max"}
 ORDER = {"<", "<=", ">", ">="}
 EQUALITY = {"==", "!="}
@@ -26,16 +27,17 @@ LOGICAL = {"not", "and", "or"}
 KEYWORDS = (UNARY | BINARY | set("""
     use type fn in let assert return out test fails result int bool str range array
     vec opt res if true false field bound fit fix none ok err match map filter find
-    fold repeat
+    fold repeat enum tuple dict set nth put
 """.split()))
 TYPE_FORMS = {
     **dict.fromkeys(NUMBERS, ""), "bool": "", "str": "", "bytes": "", "range": "nn", "array": "nt",
-    "vec": "t", "opt": "t", "pair": "tt", "res": "tt",
+    "vec": "t", "opt": "t", "pair": "tt", "res": "tt", "set": "t", "dict": "tt",
 }
 # e expression, t type, n integer token, v name, f function reference
 FORMS = {
     **dict.fromkeys(UNARY, "e"), **dict.fromkeys(BINARY, "ee"),
-    "if": "eee", "field": "ve", "bound": "nnn", "fit": "nne", "fix": "ne",
+    "if": "eee", "field": "ve", "nth": "ne", "put": "eee",
+    "bound": "nnn", "fit": "nne", "fix": "ne",
     "none": "t", "ok": "tte", "err": "tte",
     "map": "fe", "filter": "fe", "find": "fe", "fold": "fee", "repeat": "fee",
 }

@@ -35,7 +35,7 @@ def annotation(node, resolve):
         return interval(*items)
     if op == "array":
         return Compound(op, (annotation(items[1], resolve),), (size(items[0]),))
-    if op in ("vec", "pair", "opt", "res"):
+    if op in ("vec", "pair", "opt", "res", "tuple", "dict", "set"):
         return Compound(op, tuple(annotation(c, resolve) for c in items))
     return resolve(node)
 
@@ -72,7 +72,7 @@ class Records:
         self.nodes = {}
         self.local = {}
         for decl in tree.declarations:
-            if decl.tag == "record":
+            if decl.tag in ("record", "enum"):
                 name = decl.children[0]
                 if name.text in self.nodes:
                     raise Diagnostic("E_DUP", name.span, got=name.text)
@@ -83,15 +83,24 @@ class Records:
         for name, decl in self.nodes.items():
             refs = {}
             for group in decl.children[1:]:
-                for ref in references(group.children[0]):
+                for ref in references(group):
                     if ref.text not in self.nodes:
                         raise Diagnostic("E_UNKNOWN", ref.span, got=ref.text)
                     refs.setdefault(ref.text, ref)
             dependencies[name] = refs
         try:
             for key in TopologicalSorter(dependencies).static_order():
-                fields = groups(self.nodes[key].children[1:], self.resolve)
                 label = f"{module}.{key}" if module else key
+                decl = self.nodes[key]
+                if decl.tag == "enum":
+                    names = {}
+                    for member in decl.children[1:]:
+                        if member.text in names:
+                            raise Diagnostic("E_DUP", member.span, got=member.text)
+                        names[member.text] = None
+                    self.local[key] = Compound("enum", name=label, fields=tuple(names))
+                    continue
+                fields = groups(decl.children[1:], self.resolve)
                 self.local[key] = Compound("record", tuple(t for _, t in fields),
                                            name=label, fields=tuple(n for n, _ in fields))
         except CycleError as exc:

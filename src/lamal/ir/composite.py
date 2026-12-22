@@ -1,8 +1,8 @@
 """Shape and callback checks independent of the source type checker."""
 from functools import lru_cache
 
-from ..types import Compound, tag
-from ..ops import FIXED_ITEMS, HIGHER, NUMBERS, SEQUENCES, MIN_INT, MAX_INT
+from ..types import Compound, entry_type, tag
+from ..ops import FIXED_ITEMS, HIGHER, KEYED, NUMBERS, SEQUENCES, MIN_INT, MAX_INT
 
 
 @lru_cache(maxsize=2048)
@@ -25,6 +25,10 @@ def valid_node(kind):
     if not isinstance(kind, Compound):
         return kind in NUMBERS or kind in ("bool", "str", "bytes")
     k, args, bounds = kind.tag, kind.items, kind.numbers
+    if k == "enum":
+        return (bool(kind.name) and not bounds and not args and bool(kind.fields)
+                and all(isinstance(n, str) and n for n in kind.fields)
+                and len(kind.fields) == len(set(kind.fields)))
     if k == "record":
         return (bool(kind.name) and not bounds and bool(args) and
                 len(args) == len(kind.fields) == len(set(kind.fields)))
@@ -34,7 +38,10 @@ def valid_node(kind):
         return not args and len(bounds) == 2 and MIN_INT <= bounds[0] <= bounds[1] <= MAX_INT
     if k == "array":
         return len(args) == len(bounds) == 1 and 0 <= bounds[0] <= MAX_INT
-    return not bounds and len(args) == {"opt": 1, "vec": 1, "pair": 2, "res": 2}.get(k)
+    if k == "tuple":
+        return not bounds and len(args) >= 2
+    return not bounds and len(args) == {"opt": 1, "vec": 1, "pair": 2, "res": 2,
+                                        "set": 1, "dict": 2}.get(k)
 
 
 def callback(op, args, target, signature):
@@ -60,19 +67,34 @@ def compatible(ins, args, target, signatures):
         return False
     if op in HIGHER:
         return callback(op, args, target, signatures[ins.callee])
-    if op in ("record", "pair"):
+    if op in ("record", "pair", "tuple"):
         return tag(target) == op and args == target.items
+    if op in KEYED:
+        return tag(target) == op and all(t == entry_type(target) for t in args)
     if op in ("array", "vec"):
         return (tag(target) == op and (op == "vec" or len(args) == target.numbers[0])
                 and all(t == target.items[0] for t in args))
     if op in ("ok", "err", "some", "none"):
         expected = "res" if op in ("ok", "err") else "opt"
         return tag(target) == expected and args == (() if op == "none" else (target.items[int(op == "err")],))
+    if op in ("has", "lookup", "insert", "put", "remove"):
+        if len(args) != 2 or tag(args[0]) not in KEYED:
+            return False
+        x, y = args
+        if op == "put":
+            return x.tag == "dict" and y == entry_type(x) and target == x
+        if y != x.items[0]:
+            return False
+        if op == "has":
+            return target == "bool"
+        if op == "lookup":
+            return x.tag == "dict" and target == Compound("opt", (x.items[1],))
+        return (op == "remove" or x.tag == "set") and target == x
     if len(args) != (2 if op in ("at", "push", "concat", "zip") else 1):
         return False
     x = args[0]
     if op in ("project", "payload"):
-        allowed = {"pair", "record"} if op == "project" else {"opt", "res"}
+        allowed = {"pair", "record", "tuple"} if op == "project" else {"opt", "res"}
         return (tag(x) in allowed and type(index) is int and
                 0 <= index < len(x.items) and x.items[index] == target)
     if op == "is_left":
@@ -83,6 +105,9 @@ def compatible(ins, args, target, signatures):
         return x in NUMBERS and target in NUMBERS
     if op == "fit":
         return x == "int" and tag(target) == "opt" and tag(target.items[0]) == "range"
+    if tag(x) in KEYED:
+        return ((op == "len" and target == "int") or
+                (op == "to_vec" and target == Compound("vec", (entry_type(x),))))
     if tag(x) not in SEQUENCES and x not in FIXED_ITEMS:
         return False
     item = FIXED_ITEMS[x] if x in FIXED_ITEMS else x.items[0]

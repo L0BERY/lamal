@@ -5,9 +5,9 @@ from .ops import FORMS, TYPE_FORMS
 from .source import SourceFile
 from .syntax import Module, Node, Token
 
-DECL = {"use", "type", "fn"}
+DECL = {"use", "type", "enum", "fn"}
 SECTION = {"in", "let", "assert", "return", "out", "test"}
-TYPE_START = set(TYPE_FORMS) | {"CLASS", "QCLASS"}
+TYPE_START = set(TYPE_FORMS) | {"CLASS", "QCLASS", "["}
 ATOM = {"NAME", "NUMBER", "REAL", "STRING", "true", "false", "result", "?"}
 EXPR_START = ATOM | set(FORMS) | {"(", "[", "match"}
 
@@ -58,6 +58,13 @@ class Parser:
         if token.kind not in TYPE_START:
             self.error("type")
         self.index += 1
+        if token.kind == "[":
+            token = self.take("tuple")
+            items = [self.type_node(depth + 1), self.type_node(depth + 1)]
+            while self.here.kind != "]":
+                items.append(self.type_node(depth + 1))
+            self.take("]")
+            return Node("type", token, tuple(items))
         children = tuple(self.leaf("NUMBER") if role == "n" else self.type_node(depth + 1)
                          for role in TYPE_FORMS.get(token.kind, ""))
         return Node("type", token, children)
@@ -91,8 +98,8 @@ class Parser:
             items = [target]
             close = ")"
         else:
-            tag = self.take("array", "vec").kind
-            items = list(self.parts(TYPE_FORMS[tag], depth))
+            tag = self.take("array", "vec", "dict", "set", "tuple").kind
+            items = list(self.parts("ee" if tag == "tuple" else TYPE_FORMS[tag], depth))
             close = "]"
         while self.here.kind != close:
             items.append(self.expr(depth + 1))
@@ -129,6 +136,12 @@ class Parser:
     def declaration(self):
         if self.here.kind == "use":
             return Node("use", self.take("use"), (self.leaf("NAME"),))
+        if self.here.kind == "enum":
+            token = self.take("enum")
+            children = [self.leaf("CLASS"), self.leaf("NAME")]
+            while self.here.kind == "NAME":
+                children.append(self.leaf("NAME"))
+            return Node("enum", token, tuple(children))
         if self.here.kind == "type":
             token = self.take("type")
             children = [self.leaf("CLASS"), self.group()]

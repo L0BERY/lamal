@@ -65,10 +65,16 @@ def spelling(kind, module=""):
         return "?"
     if not isinstance(kind, Compound):
         return kind
-    if kind.tag == "record":
+    if kind.tag in ("record", "enum"):
         return kind.name.removeprefix(module + ".") if module else kind.name
-    return " ".join([kind.tag, *map(str, kind.numbers),
+    text = " ".join([kind.tag, *map(str, kind.numbers),
                      *(spelling(t, module) for t in kind.items)])
+    return f"[{text}]" if kind.tag == "tuple" else text
+
+
+def entry_type(kind):
+    """Element stored by a set or dictionary, also exposed by to_vec."""
+    return Compound("pair", kind.items) if kind.tag == "dict" else kind.items[0]
 
 
 @dataclass(frozen=True)

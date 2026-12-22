@@ -37,6 +37,7 @@ def verify_instruction(ins, signatures):
                    or (target in FLOATS and floating.valid(target, literal))
                    or (target == "bytes" and valid_hex(literal))
                    or (target == "str" and valid_string(literal))
+                   or (tag(target) == "enum" and valid(target) and literal in target.fields)
                    or (tag(target) == "range" and type(literal) is int and valid(target)
                        and target.numbers[0] <= literal <= target.numbers[1]))
         require(not args and allowed, "invalid constant")

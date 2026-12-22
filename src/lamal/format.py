@@ -16,7 +16,7 @@ def format_module(module: Module, *, comments=True) -> str:
         kind = token.kind
         if kind in DECL | SECTION | {"EOF"}:
             flush()
-            if lines and kind in {"fn", "type"}:
+            if lines and kind in {"fn", "type", "enum"}:
                 lines.append("")
         if comments and token.comments:
             flush()

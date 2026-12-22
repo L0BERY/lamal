@@ -6,9 +6,10 @@ from .constraints import Constraints, mismatch
 from .declarations import Records, groups, interval, number, size
 from .diagnostics import Diagnostic, RUN_CODES
 from .ops import (ARITHMETIC, ORDER, LOGICAL, EQUALITY, HIGHER, INTEGERS, FLOATS,
-                  NUMBERS, SEQUENCES, valid_hex)
+                  KEYED, NUMBERS, SEQUENCES, valid_hex)
 from .syntax import Module, Node
-from .types import Compound, Example, Expr, Program, Signature, Step, Symbol, Variable, tag
+from .types import Compound, Example, Expr, Program, Signature, Step, Symbol, Variable, entry_type, tag
+from .values import Keyed
 
 
 def arity(node, actual, expected):
@@ -21,7 +22,9 @@ def contract(node):
     parts = list(map(contract, node.children))
     if node.tag in {"call", "construct"}:
         return "(" + " ".join(parts) + ")"
-    if node.tag in {"vec", "array"}:
+    if node.tag == "type" and node.text == "tuple":
+        return "[tuple " + " ".join(parts) + "]"
+    if node.tag in {"vec", "array", "dict", "set", "tuple"}:
         return "[" + " ".join([node.tag, *parts]) + "]"
     if node.tag in {"some_match", "ok_match"}:
         parts.insert(4, "none" if node.tag == "some_match" else "err")
@@ -52,7 +55,7 @@ def real(node, kind, span):
         raise Diagnostic("E_RANGE", node.span) from None
 
 
-def check_constant(node):
+def check_constant(node, records):
     if node.tag == "atom" and node.token.kind in {"NUMBER", "REAL", "STRING", "true", "false"}:
         return
     if node.text in INTEGERS and node.children[0].token.kind == "NUMBER":
@@ -61,18 +64,27 @@ def check_constant(node):
         return
     if node.text == "bytes" and node.children[0].token.kind == "STRING":
         return
-    if node.tag in {"vec", "array", "construct"}:
-        items = node.children[2 if node.tag == "array" else 1:]
+    if node.tag == "construct" and records.resolve(node.children[0]).tag == "enum":
+        # A member is a name in the enum, never a reference to a variable.
+        return
+    if node.tag in {"vec", "array", "construct", "dict", "set", "tuple"}:
+        start = {"array": 2, "dict": 2, "tuple": 0}.get(node.tag, 1)
+        items = node.children[start:]
     elif node.text in ("pair", "some", "none", "ok", "err", "bound"):
         items = [c for c in node.children if c.tag not in {"type", "token"}]
     else:
         raise Diagnostic("E_LITERAL", node.span)
     for child in items:
-        check_constant(child)
+        check_constant(child, records)
 
 
-def construct(op, kind, args):
-    if op in ("vec", "array", "pair"):
+def construct(op, kind, args, check=None):
+    if op in KEYED:
+        result = Keyed(op)
+        for item in args:
+            result.add(item, check)
+        return result
+    if op in ("vec", "array", "pair", "tuple"):
         return list(args)
     if op == "record":
         return dict(zip(kind.fields, args, strict=True))
@@ -151,6 +163,12 @@ class Checker:
             else:
                 key = None
                 kind = self.records.resolve(target)
+                if kind.tag == "enum":
+                    arity(target, len(items), 1)
+                    member = items[0]
+                    if member.token.kind != "NAME" or member.text not in kind.fields:
+                        raise Diagnostic("E_FIELD", member.span, got=member.text)
+                    return Expr("const", kind, target.span, value=member.text)
                 inputs = kind.items
             arity(target, len(items), len(inputs))
             args = tuple(self.expression(item, t) for item, t in zip(items, inputs))
@@ -201,11 +219,18 @@ class Checker:
             x = self.expression(parts[0])
             self.constraints.require(x, x.kind, {"range"})
             return Expr(op, "int", span, (x,))
-        if op in {"first", "second", "field"}:
+        if op in {"first", "second", "field", "nth"}:
             x = self.expression(parts[-1])
             kind = self.constraints.head(x.kind)
             index = int(op == "second")
-            if op == "field":
+            if op == "nth":
+                index = size(parts[0])
+                self.constraints.require(x, kind, {"tuple"})
+                if isinstance(kind, Variable):
+                    return Expr("project", Variable(), span, (x,), index)
+                if index >= len(kind.items):
+                    raise Diagnostic("E_RANGE", parts[0].span)
+            elif op == "field":
                 self.constraints.require(x, kind, {"record"})
                 if isinstance(kind, Variable):
                     return Expr("project", Variable(), span, (x,), index)
@@ -219,12 +244,14 @@ class Checker:
             else:
                 self.constraints.require(x, kind, {"pair"})
             return Expr("project", kind.items[index], span, (x,), index)
-        if op in {"pair", "some"}:
-            outer = "pair" if op == "pair" else "opt"
-            hints = expected.items if tag(expected) == outer else [None] * len(parts)
+        if op in {"pair", "some"} or node.tag == "tuple":
+            outer = "tuple" if node.tag == "tuple" else "pair" if op == "pair" else "opt"
+            hints = [None] * len(parts)
+            if tag(expected) == outer and len(expected.items) == len(parts):
+                hints = expected.items
             args = tuple(self.expression(n, t) for n, t in zip(parts, hints))
             kind = Compound(outer, tuple(a.kind for a in args))
-            return Expr(op, kind, span, args)
+            return Expr("tuple" if outer == "tuple" else op, kind, span, args)
         if op == "none":
             return Expr(op, Compound("opt", (self.records.type(parts[0]),)), span)
         if op in ("ok", "err"):
@@ -232,7 +259,13 @@ class Checker:
             return Expr(op, kind, span, (self.expression(parts[2], kind.items[int(op == "err")]),))
         if op == "match":
             return self.match(node, expected)
-        if node.tag in ("vec", "array"):
+        if node.tag == "dict":
+            kind = Compound("dict", tuple(self.records.type(n) for n in parts[:2]))
+            if len(parts) % 2:
+                raise Diagnostic("E_LENGTH", span, exp="key/value pairs", got=len(parts) - 2)
+            return Expr("dict", kind, span, tuple(
+                self.entry(kind, parts[i:i+2]) for i in range(2, len(parts), 2)))
+        if node.tag in ("vec", "array", "set"):
             fixed = node.tag == "array"
             count = (size(parts[0]),) if fixed else ()
             item = self.records.type(parts[int(fixed)])
@@ -243,7 +276,38 @@ class Checker:
                         tuple(self.expression(i, item) for i in items))
         if op in HIGHER:
             return self.iteration(node, expected)
+        if op in {"has", "lookup", "put", "insert", "remove"}:
+            return self.keyed(node, expected)
         return self.collection(node, expected)
+
+    def entry(self, kind, parts):
+        args = tuple(self.expression(n, t) for n, t in zip(parts, kind.items, strict=True))
+        return Expr("pair", entry_type(kind), parts[0].span, args)
+
+    def keyed(self, node, expected):
+        op, parts = node.text, node.children
+        hint = None
+        if op in ("put", "lookup"):
+            hint = Compound("dict", (Variable(), Variable()))
+        elif op == "insert":
+            hint = Compound("set", (Variable(),))
+        if op in ("put", "insert", "remove") and tag(expected) in KEYED:
+            if hint:
+                self.constraints.unify(node, expected, hint)
+            hint = expected
+        x = self.expression(parts[0], hint)
+        kind = self.constraints.head(x.kind)
+        key = self.constraints.key(x, kind)
+        if op == "put":
+            arg = self.entry(kind, parts[1:])
+        else:
+            arg = self.expression(parts[1], key)
+        result = kind
+        if op == "has":
+            result = "bool"
+        elif op == "lookup":
+            result = Compound("opt", (kind.items[1],))
+        return Expr(op, result, node.span, (x, arg))
 
     def match(self, node, expected):
         parts = node.children
@@ -299,6 +363,8 @@ class Checker:
         hint = None
         if op in {"len", "at"}:
             allowed = SEQUENCES | {"str", "bytes"}
+            if op == "len":
+                allowed |= KEYED
         elif op == "concat":
             allowed = {"vec", "str", "bytes"}
         elif op == "push":
@@ -306,7 +372,7 @@ class Checker:
         elif op == "fix":
             allowed = {"vec"}
         elif op == "to_vec":
-            allowed = {"array", "bytes"}
+            allowed = {"array", "bytes"} | KEYED
         if op in {"push", "concat", "sort"} and tag(expected) in allowed:
             hint = expected
         if op == "fix":
@@ -348,7 +414,7 @@ class Checker:
         arity(node, len(items), len(self.params) + 1)
         constants = items[:-1] if failure else items
         for item in constants:
-            check_constant(item)
+            check_constant(item, self.records)
         if failure and failure.text not in RUN_CODES:
             raise Diagnostic("E_FAIL_CODE", failure.span, got=failure.text)
         values = [constant(self.expression(item, param.kind))

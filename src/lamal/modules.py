@@ -28,9 +28,14 @@ class Unit:
     def interface(self):
         records = [{"name": spelling(r, self.name),
                     "fields": [(n, spelling(t, self.name)) for n, t in zip(r.fields, r.items)]}
-                   for r in self.records.exported()]
-        return dict(v=1, module=self.name, uses=list(self.uses), records=records,
-                    functions=[sig.public(self.name) for sig in self.exports.values()])
+                   for r in self.records.exported() if r.tag == "record"]
+        enums = [{"name": spelling(r, self.name), "members": list(r.fields)}
+                 for r in self.records.exported() if r.tag == "enum"]
+        result = dict(v=1, module=self.name, uses=list(self.uses), records=records,
+                      functions=[sig.public(self.name) for sig in self.exports.values()])
+        if enums:
+            result["enums"] = enums
+        return result
 
 
 @dataclass

@@ -22,6 +22,7 @@ static bool packed(int type) {
 }
 
 static bool byte_type(int type) { return types[type].kind == K_BYTES; }
+static enum Kind kind_of(int type) { return types[type].kind; }
 
 /* Only the top-level reader consumes stdin. Embedded literals and saved
    record fields use their own memory cursors. */
@@ -257,6 +258,23 @@ static bool read_text(Reader *r, int type, Value *out) {
 
 static bool read_value(Reader *r, int type, Value *out);
 
+static bool read_enum(Reader *r, const Type *t, Value *out) {
+    Value member = {0};
+    bool valid = read_text(r, P_STRING, &member);
+    size_t i = 0;
+    if (valid) {
+        while (i < t->count && strcmp(t->names[i], (const char *)member.obj->data)) ++i;
+        if (i < t->count) *out = scalar((int64_t)i);
+    }
+    release(member);
+    return valid && i < t->count;
+}
+
+static int element_type(const Type *t, size_t i) {
+    if (t->kind == K_TUPLE || t->kind == K_RECORD) return t->fields[i];
+    return t->kind == K_PAIR && i ? t->b : t->a;
+}
+
 static bool read_list(Reader *r, int type, Value *out) {
     const Type *t = &types[type];
     if (!accept(r, '[')) return false;
@@ -266,7 +284,9 @@ static bool read_list(Reader *r, int type, Value *out) {
     size_t capacity = 0;
     bool integers = packed(type);
     bool octets = byte_type(type);
-    size_t limit = t->kind == K_PAIR ? 2 : t->kind == K_ARRAY ? t->count : INT32_MAX;
+    bool keyed = t->kind == K_DICT || t->kind == K_SET;
+    size_t limit = t->kind == K_PAIR ? 2 :
+                   (t->kind == K_ARRAY || t->kind == K_TUPLE) ? t->count : INT32_MAX;
     while (!accept(r, ']')) {
         size_t i = xs->len;
         if (i == limit || (i && !accept(r, ','))) return false;
@@ -290,11 +310,13 @@ static bool read_list(Reader *r, int type, Value *out) {
             put_item(xs, xs->len++, value);
         } else {
             xs->items[xs->len++] = scalar(0);
-            int element = t->kind == K_PAIR && i ? t->b : t->a;
+            int element = element_type(t, i);
             if (!read_value(r, element, &xs->items[i])) return invalid_at(r, NULL, i);
+            if (keyed && position(xs, entry_key(xs, xs->items[i])) != i)
+                return invalid_at(r, NULL, i);
         }
     }
-    return t->kind == K_VEC || octets || xs->len == limit;
+    return t->kind == K_VEC || keyed || octets || xs->len == limit;
 }
 
 /* Only out-of-order fields need buffering. Find the enclosing delimiter,
@@ -403,6 +425,8 @@ static bool read_value(Reader *r, int type, Value *out) {
             return number(r, &types[type], out);
         case K_F32: case K_F64: return read_real(r, types[type].kind, out);
         case K_STR: return read_text(r, type, out);
+        case K_ENUM: return read_enum(r, &types[type], out);
+        case K_TUPLE: case K_DICT: case K_SET:
         case K_ARRAY: case K_VEC: case K_PAIR: case K_BYTES: return read_list(r, type, out);
         case K_RECORD: return read_record(r, type, out);
         case K_OPT: case K_RES: return read_variant(r, type, out);
@@ -475,6 +499,7 @@ static void print_value(FILE *stream, Value v, int type) {
         case K_U8: case K_U32: case K_U64: fprintf(stream, "%" PRIu64, v.u); break;
         case K_F32: case K_F64: print_real(stream, v.f); break;
         case K_STR: print_text(stream, obj->data); break;
+        case K_ENUM: print_text(stream, (const unsigned char *)t->names[v.n]); break;
         case K_RES: case K_OPT:
             if (t->kind == K_OPT && v.n) {
                 fputs("{\"none\":true}", stream);
@@ -488,11 +513,9 @@ static void print_value(FILE *stream, Value v, int type) {
             fputc(t->kind == K_RECORD ? '{' : '[', stream);
             for (size_t i = 0; i < obj->len; ++i) {
                 if (i) fputc(',', stream);
-                int child = t->kind == K_PAIR && i ? t->b : t->a;
-                if (t->kind == K_RECORD) {
+                int child = element_type(t, i);
+                if (t->kind == K_RECORD)
                     fprintf(stream, "\"%s\":", t->names[i]);
-                    child = t->fields[i];
-                }
                 print_value(stream, item_at(obj, i), child);
             }
             fputc(t->kind == K_RECORD ? '}' : ']', stream);
