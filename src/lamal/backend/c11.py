@@ -6,6 +6,7 @@ from .instructions import call, instruction, leaf_failure, local, string, var
 from ..diagnostics import Diagnostic, ROOT
 from ..ir import Branch, Function, Jump, Return
 from ..ir.verify import verify, require
+from ..ops import SCALARS
 from ..types import CALL_LIMIT, Compound, tag
 
 
@@ -56,10 +57,10 @@ def scalar_leaf(fn):
     if len(fn.blocks) > 16 or sum(len(b.instructions) for b in fn.blocks) > 64:
         return False
     for block in fn.blocks:
-        if any(tag(p.kind) not in ("int", "bool", "range") for p in block.params):
+        if any(tag(p.kind) not in SCALARS for p in block.params):
             return False
         for ins in block.instructions:
-            if ins.callee or (ins.result and tag(ins.result.kind) not in ("int", "bool", "range")):
+            if ins.callee or (ins.result and tag(ins.result.kind) not in SCALARS):
                 return False
     return True
 

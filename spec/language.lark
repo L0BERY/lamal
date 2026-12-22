@@ -14,7 +14,7 @@ post: "out" expr
 test: "test" expr* failure?
 failure: "fails" ERROR
 
-?type: "int" | "bool" | "str" | record_name
+?type: integer_type | "bool" | "str" | record_name
      | "range" NUMBER NUMBER
      | "array" NUMBER type | "vec" type | "opt" type
      | "pair" type type | "res" type type
@@ -38,7 +38,8 @@ failure: "fails" ERROR
      | "fold" function_name expr expr
      | "repeat" function_name expr expr
 
-unary: "not" | "wide" | "first" | "second" | "some" | "len" | "to_vec" | "sum" | "sort"
+integer_type: "int" | "i64" | "u8" | "u32" | "u64"
+unary: integer_type | "not" | "wide" | "first" | "second" | "some" | "len" | "to_vec" | "sum" | "sort"
 binary: "+" | "-" | "*" | "div" | "mod" | "min" | "max"
       | "<" | "<=" | ">" | ">=" | "==" | "!=" | "and" | "or"
       | "pair" | "at" | "push" | "concat" | "zip"

@@ -1,7 +1,7 @@
 """Typed SMT values for the contract verifier. Sequences have a logical length."""
 from itertools import count
 
-from .ops import MAX_INT, MIN_INT
+from .ops import INTEGER_BOUNDS, MAX_INT, MIN_INT
 from .types import tag
 
 try:
@@ -62,7 +62,7 @@ class Values:
 
     def sort(self, kind):
         t = tag(kind)
-        if t in ("int", "range", "codepoint"):
+        if t in INTEGER_BOUNDS or t in ("range", "codepoint"):
             return z3.IntSort()
         if t == "bool":
             return z3.BoolSort()
@@ -100,8 +100,8 @@ class Values:
         """Restrict all inputs, including nested elements and active payloads."""
         self.visit()
         t = tag(kind)
-        if t == "int":
-            return bounded(x)
+        if t in INTEGER_BOUNDS:
+            return bounded(x, *INTEGER_BOUNDS[t])
         if t == "range":
             return bounded(x, *kind.numbers)
         if t == "bool":
@@ -123,7 +123,7 @@ class Values:
         t = tag(kind)
         if x.eq(y):
             return z3.BoolVal(True)
-        if t in ("int", "bool", "range", "codepoint"):
+        if t in INTEGER_BOUNDS or t in ("bool", "range", "codepoint"):
             return x == y
         if t in ("pair", "record"):
             return z3.And(*(self.equal(k, field(x, i), field(y, i))
@@ -158,7 +158,7 @@ class Values:
             return z3.is_true(v)
 
         t = tag(kind)
-        if t in ("int", "range", "codepoint"):
+        if t in INTEGER_BOUNDS or t in ("range", "codepoint"):
             return integer(x)
         if t == "bool":
             return boolean(x)

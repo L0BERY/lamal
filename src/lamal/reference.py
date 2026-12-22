@@ -1,6 +1,6 @@
 """Independent tree interpreter for differential testing, never used for codegen."""
 from .diagnostics import Diagnostic
-from .ops import MIN_INT, MAX_INT, HIGHER, valid_string
+from .ops import INTEGER_BOUNDS, MAX_INT, HIGHER, valid_string
 from .types import CALL_LIMIT, Expr, Program, tag
 from .check import construct
 
@@ -12,8 +12,8 @@ def validate(value, kind, path):
     while pending:
         v, t, where, parent, key = pending.pop()
         op = tag(t)
-        if op in ("int", "range"):
-            lo, hi = (MIN_INT, MAX_INT) if op == "int" else t.numbers
+        if op in INTEGER_BOUNDS or op == "range":
+            lo, hi = t.numbers if op == "range" else INTEGER_BOUNDS[op]
             if type(v) is int and lo <= v <= hi:
                 parent[key] = v
                 continue
@@ -52,10 +52,12 @@ def validate(value, kind, path):
     return result[0]
 
 
-def equal(left, right):
+def equal(left, right, check=None):
     """Compare same-type values, including deeply nested records and variants."""
     pending = [(left, right)]
     while pending:
+        if check:
+            check()
         a, b = pending.pop()
         if a is b:
             continue
@@ -95,7 +97,7 @@ def _iterate(expr, args):
     return {"none": True} if op == "find" else acc
 
 
-def _eval(expr: Expr, env):
+def _eval(expr: Expr, env, check):
     op = expr.op
     if op == "const":
         return expr.value
@@ -104,19 +106,23 @@ def _eval(expr: Expr, env):
     if op in HIGHER | {"call", "pair", "record", "none", "some", "ok", "err", "array", "vec"}:
         args = []
         for child in expr.args:
-            args.append((yield from _eval(child, env)))
+            args.append((yield from _eval(child, env, check)))
         if op == "call":
             return (yield expr, args)
         if op in HIGHER:
+            if check and op in ("map", "filter"):
+                check(len(args[-1]))
             return (yield from _iterate(expr, args))
+        if check and op in ("array", "vec"):
+            check(len(args))
         return construct(op, expr.kind, args)
-    x = yield from _eval(expr.args[0], env)
+    x = yield from _eval(expr.args[0], env, check)
     if op == "match":
         key, payload = next(iter(x.items()))
         side = int(key in ("none", "err"))
         if key != "none":
             env[expr.value[side].uid] = payload
-        return (yield from _eval(expr.args[1 + side], env))
+        return (yield from _eval(expr.args[1 + side], env, check))
     if op == "project":
         source = expr.args[0].kind
         return x[source.fields[expr.value] if source.tag == "record" else expr.value]
@@ -127,34 +133,47 @@ def _eval(expr: Expr, env):
         return {"some": x} if len(x) == expr.kind.items[0].numbers[0] else {"none": True}
     if op in ("wide", "to_vec"):
         return x
+    if op == "cast":
+        lo, hi = INTEGER_BOUNDS[expr.kind]
+        if not lo <= x <= hi:
+            raise Diagnostic("E_OVERFLOW", expr.span)
+        return x
     if op == "sort":
+        if check:
+            check(len(x))
         return sorted(x)
     if op == "len":
         return len(x)
     if op == "sum":
+        lo, hi = INTEGER_BOUNDS[expr.kind]
         acc = 0
         for item in x:
             acc += item
-            if not MIN_INT <= acc <= MAX_INT:
+            if not lo <= acc <= hi:
                 raise Diagnostic("E_OVERFLOW", expr.span)
         return acc
     if op == "if":
-        return (yield from _eval(expr.args[1 if x else 2], env))
+        return (yield from _eval(expr.args[1 if x else 2], env, check))
     if op == "and":
-        return x and (yield from _eval(expr.args[1], env))
+        return x and (yield from _eval(expr.args[1], env, check))
     if op == "or":
-        return x or (yield from _eval(expr.args[1], env))
+        return x or (yield from _eval(expr.args[1], env, check))
     if op == "not":
         return not x
-    y = yield from _eval(expr.args[1], env)
+    y = yield from _eval(expr.args[1], env, check)
     match op:
         case "at": return {"some": x[y]} if 0 <= y < len(x) else {"none": True}
         case "push" | "concat":
             suffix = [y] if op == "push" else y
             if len(x) + len(suffix) > MAX_INT:
                 raise Diagnostic("E_SIZE", expr.span)
+            if check:
+                check(len(x) + len(suffix))
             return x + suffix
-        case "zip": return [[a, b] for a, b in zip(x, y)]
+        case "zip":
+            if check:
+                check(min(len(x), len(y)))
+            return [[a, b] for a, b in zip(x, y)]
         case "+": value = x + y
         case "-": value = x - y
         case "*": value = x * y
@@ -167,22 +186,23 @@ def _eval(expr: Expr, env):
             value = q if op == "div" else x - q * y
         case "min": return min(x, y)
         case "max": return max(x, y)
-        case "==": return equal(x, y)
-        case "!=": return not equal(x, y)
+        case "==": return equal(x, y, check)
+        case "!=": return not equal(x, y, check)
         case "<": return x < y
         case "<=": return x <= y
         case ">": return x > y
         case ">=": return x >= y
         case _: raise ValueError(f"unhandled operator {op}")
-    if not MIN_INT <= value <= MAX_INT:
+    lo, hi = INTEGER_BOUNDS[expr.kind]
+    if not lo <= value <= hi:
         raise Diagnostic("E_OVERFLOW", expr.span)
     return value
 
 
-def _frame(program: Program, args):
+def _frame(program: Program, args, check):
     env = {s.uid: v for s, v in zip(program.params, args, strict=True)}
     for step in program.steps:
-        value = yield from _eval(step.expr, env)
+        value = yield from _eval(step.expr, env, check)
         if step.target:
             env[step.target.uid] = value
         elif not value:
@@ -190,23 +210,25 @@ def _frame(program: Program, args):
     return env[program.result.uid]
 
 
-def execute(program: Program, args, functions=None):
+def execute(program: Program, args, functions=None, *, check=None):
     """Only expression subtrees use yield from. User calls suspend their caller."""
     functions = functions or {program.qualified: program}
     if len(args) != len(program.params):
         raise Diagnostic("E_INPUT")
     # External values enter once. Internal calls share immutable typed values.
     inputs = [validate(v, s.kind, f"/{i}") for i, (s, v) in enumerate(zip(program.params, args))]
-    stack = [(program, _frame(program, inputs))]
+    stack = [(program, _frame(program, inputs, check))]
     result = None
     while stack:
+        if check:
+            check()
         current, frame = stack[-1]
         try:
             call, inputs = frame.send(result)
             if len(stack) == CALL_LIMIT:
                 raise Diagnostic("E_CALL_DEPTH", call.span)
             callee = functions[call.value]
-            stack.append((callee, _frame(callee, inputs)))
+            stack.append((callee, _frame(callee, inputs, check)))
             result = None
         except StopIteration as done:
             stack.pop()

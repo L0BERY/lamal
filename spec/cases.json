@@ -59,5 +59,11 @@
   {"id":"find","source":"fn bool pred int x return > div 1 x 0 fn opt int f return find pred [vec int 1 0]","phase":"run","args":[],"value":{"some":1},"since":"0.3"},
   {"id":"fold","source":"fn int sub int a b return - a b fn int f return fold sub 10 [vec int 3 2]","phase":"run","args":[],"value":5,"since":"0.3"},
   {"id":"pair","source":"fn int f return second pair false 9","phase":"run","args":[],"value":9,"since":"0.3"},
-  {"id":"record","source":"type Point int x y fn int f Point a return field y a","phase":"run","args":[{"x":2,"y":8}],"value":8,"since":"0.3"}
+  {"id":"record","source":"type Point int x y fn int f Point a return field y a","phase":"run","args":[{"x":2,"y":8}],"value":8,"since":"0.3"},
+  {"id":"i64_min","source":"fn i64 f i64 x return mod x i64 -1","phase":"run","args":[-9223372036854775808],"value":0,"since":"0.5"},
+  {"id":"u8_literal","source":"fn u8 f return u8 256","phase":"check","error":"E_RANGE","since":"0.5"},
+  {"id":"mixed_integers","source":"fn u32 f u32 x return + x 1","phase":"check","error":"E_TYPE","since":"0.5"},
+  {"id":"u32_sum","source":"fn u32 f vec u32 xs return sum xs","phase":"run","args":[[4294967295,1]],"error":"E_OVERFLOW","since":"0.5"},
+  {"id":"u64_max","source":"fn u64 f u64 x return + x u64 1","phase":"run","args":[18446744073709551614],"value":18446744073709551615,"since":"0.5"},
+  {"id":"narrow_overflow","source":"fn u8 f i64 n return u8 n","phase":"run","args":[-1],"error":"E_OVERFLOW","since":"0.5"}
 ]

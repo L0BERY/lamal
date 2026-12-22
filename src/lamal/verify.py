@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from time import monotonic
 
 from .diagnostics import Diagnostic
-from .ops import HIGHER, MAX_INT
+from .ops import HIGHER, INTEGER_BOUNDS, MAX_INT
 from .reference import execute
 from .symbolic import Unproved, Values, bounded, data, field, left, payload, size, z3
 from .types import CALL_LIMIT
@@ -37,18 +37,33 @@ class Proof:
         self.bounds = []
         self.values = Values(self.visit)
         self.incomplete = []
-        self.allocations = []
+        self.term_sizes = {}
         for param in root.params:
             value = z3.Const(f"arg{param.uid}", self.values.sort(param.kind))
             self.bounds.append(self.values.valid(param.kind, value))
             self.args.append(value)
 
-    def visit(self):
-        self.remaining -= 1
-        if self.remaining < 0:
-            raise Unproved("symbolic expression limit")
+    def check_time(self):
         if monotonic() >= self.deadline:
             raise Unproved("timeout")
+
+    def visit(self, count=1):
+        self.remaining -= count
+        if self.remaining < 0:
+            raise Unproved("symbolic expression limit")
+        self.check_time()
+
+    def array_lambda(self, index, body):
+        # Binding an index can expand shared terms. Count every occurrence
+        # while traversing the underlying DAG once, before entering Z3.
+        def expanded(term):
+            if term not in self.term_sizes:
+                cost = 1 + sum(expanded(child) for child in term.children())
+                self.term_sizes[term] = cost
+            return self.term_sizes[term]
+
+        self.visit(expanded(body))
+        return z3.Lambda(index, body)
 
     def fail_if(self, condition, path, code, span, name):
         # The union covers all unsafe inputs. For any one input, the first
@@ -98,6 +113,10 @@ class Proof:
             return field(x, expr.value)
         if op in ("wide", "to_vec"):
             return x
+        if op == "cast":
+            self.fail_if(z3.Not(bounded(x, *INTEGER_BOUNDS[kind])), path,
+                         "E_OVERFLOW", expr.span, name)
+            return x
         if op in ("fit", "fix", "at"):
             option = self.values.sort(kind)
             if op == "fit":
@@ -124,14 +143,12 @@ class Proof:
             i = z3.FreshInt()
             if op == "zip":
                 n = z3.If(size(x) < size(y), size(x), size(y))
-                self.allocations.append((path, n))
                 pair = self.values.sort(kind.items[0]).product(data(x)[i], data(y)[i])
-                return seq.sequence(n, z3.Lambda(i, pair))
+                return seq.sequence(n, self.array_lambda(i, pair))
             n = size(x) + (1 if op == "push" else size(y))
             self.fail_if(n > MAX_INT, path, "E_SIZE", expr.span, name)
-            self.allocations.append((path, n))
             items = (z3.Store(data(x), size(x), y) if op == "push" else
-                     z3.Lambda(i, z3.If(i < size(x), data(x)[i], data(y)[i - size(x)])))
+                     self.array_lambda(i, z3.If(i < size(x), data(x)[i], data(y)[i - size(x)])))
             return seq.sequence(n, items)
 
         match op:
@@ -149,11 +166,12 @@ class Proof:
                 magnitude = z3.Abs(x) / z3.Abs(y)
                 quotient = z3.If((x < 0) != (y < 0), -magnitude, magnitude)
                 if op == "mod":
-                    # The intermediate quotient may exceed int32.
+                    # The intermediate quotient can exceed the signed type.
                     return x - quotient * y
                 result = quotient
             case _: raise Unproved(f"unsupported operator: {op}")
-        self.fail_if(z3.Not(bounded(result)), path, "E_OVERFLOW", expr.span, name)
+        self.fail_if(z3.Not(bounded(result, *INTEGER_BOUNDS[kind])), path,
+                     "E_OVERFLOW", expr.span, name)
         return result
 
     def iterations(self, path, n):
@@ -183,9 +201,14 @@ class Proof:
                 # Map has no loop-carried state. A free index witnesses a bad
                 # callback, while the result binds that index for all elements.
                 i = z3.FreshInt()
-                self.allocations.append((path, n))
+                start = len(self.incomplete)
                 result = yield expr, [data(xs)[i]], z3.And(path, i >= 0, i < n)
-                return self.values.sort(kind).sequence(n, z3.Lambda(i, result))
+                # Exclude an input from replay if ANY valid index requires
+                # truncation, even when the violation is outside this map.
+                if len(self.incomplete) > start:
+                    truncated = z3.Or(*self.incomplete[start:])
+                    self.incomplete[start:] = [z3.Exists(i, truncated)]
+                return self.values.sort(kind).sequence(n, self.array_lambda(i, result))
             if op == "fold":
                 acc = args[0]
             elif op == "sum":
@@ -204,7 +227,8 @@ class Proof:
                 item = data(xs)[i]
                 if op == "sum":
                     acc = z3.If(active, acc + item, acc)
-                    self.fail_if(z3.Not(bounded(acc)), path, "E_OVERFLOW", expr.span, name)
+                    self.fail_if(z3.Not(bounded(acc, *INTEGER_BOUNDS[kind])), path,
+                                 "E_OVERFLOW", expr.span, name)
                     continue
                 if op == "sort":
                     # Insert the next element into the sorted prefix.
@@ -270,6 +294,7 @@ class Proof:
             value = None
 
     def model(self, condition):
+        self.check_time()
         solver = z3.Solver()
         solver.add(*self.bounds, condition)
         ms = int((self.deadline - monotonic()) * 1000)
@@ -277,6 +302,7 @@ class Proof:
             raise Unproved("timeout")
         solver.set(timeout=ms)
         answer = solver.check()
+        self.check_time()
         if answer == z3.unknown:
             raise Unproved(solver.reason_unknown())
         return solver.model() if answer == z3.sat else None
@@ -284,19 +310,24 @@ class Proof:
     def replay(self, model, indicators):
         args = [self.values.decode(model, p.kind, a)
                 for p, a in zip(self.root.params, self.args, strict=True)]
-        # Small arguments can still grow exponentially through concatenation.
+        # Charge actual allocations across every callback, including those
+        # outside the symbolic witness index of a map.
         budget = 1_000_000
-        for path, length in self.allocations:
-            n = model.eval(z3.If(path, length, 0), model_completion=True)
-            if not z3.is_int_value(n) or not 0 <= n.as_long() <= budget:
+
+        def check_replay(count=0):
+            nonlocal budget
+            self.check_time()
+            budget -= count
+            if budget < 0:
                 raise Unproved("intermediate collection exceeds replay limit")
-            budget -= n.as_long()
+
         violation = next(((code, span, name)
                           for flag, (_, code, span, name) in zip(indicators, self.failures, strict=True)
                           if z3.is_true(model.eval(flag))), None)
         try:
-            execute(self.root, args, self.functions)
+            execute(self.root, args, self.functions, check=check_replay)
         except Diagnostic as exc:
+            self.check_time()
             owner = exc.info.get("fn", self.root.qualified)
             if (exc.code, exc.span, owner) == violation:
                 return Result("counterexample", Diagnostic(
@@ -306,6 +337,7 @@ class Proof:
 
     def check(self):
         self.translate()
+        self.check_time()
         incomplete = z3.Or(False, *self.incomplete)
         if self.failures:
             # A quantified predicate may remain symbolic under model.eval.

@@ -1,6 +1,6 @@
 """Emit operations for verified SSA. Normal instructions initialize a fresh slot."""
 from ..diagnostics import Diagnostic
-from ..ops import ARITHMETIC, ORDER, EQUALITY
+from ..ops import ARITHMETIC, ORDER, EQUALITY, INTEGER_BOUNDS, SCALARS
 from ..types import tag
 
 
@@ -29,6 +29,55 @@ def failure(ins, code, name):
     return f'return unwind(stack, frame, "{code}", frame == stack ? {origin} : {nested});'
 
 
+INTEGER_C = {"int": "int32_t", "i64": "int64_t", "u8": "uint8_t",
+             "u32": "uint32_t", "u64": "uint64_t"}
+
+
+def unsigned(kind):
+    return kind in INTEGER_C and INTEGER_C[kind].startswith("u")
+
+
+def number(slot, kind):
+    return slot + (".u" if unsigned(kind) else ".n")
+
+
+def scalar(kind, expression):
+    constructor = "unsigned_scalar" if unsigned(kind) else "scalar"
+    return f"{constructor}({expression})"
+
+
+def arithmetic(ins, name, args, dst, fail):
+    op, kind = ins.op, ins.args[0].kind
+    a, b = (number(v, kind) for v in args)
+    if op in ("+", "-", "*"):
+        # GCC checks the exact mathematical result against the destination
+        # width before narrowing, including products of two uint64_t values.
+        builtin = {"+": "add", "-": "sub", "*": "mul"}[op]
+        yield "{"
+        yield f"    {INTEGER_C[kind]} tmp;"
+        yield f"    if (__builtin_{builtin}_overflow({a}, {b}, &tmp)) " + fail(ins, "E_OVERFLOW", name)
+        yield f"    {dst} = {scalar(kind, 'tmp')};"
+        yield "}"
+        return
+    if op in ("div", "mod"):
+        yield f"if (!{b}) " + fail(ins, "E_DIV_ZERO", name)
+        operator = "/" if op == "div" else "%"
+        value = f"{a} {operator} {b}"
+        if not unsigned(kind):
+            minimum = "INT64_MIN" if kind == "i64" else "INT32_MIN"
+            exceptional = f"{a} == {minimum} && {b} == -1"
+            if op == "div":
+                yield f"if ({exceptional}) " + fail(ins, "E_OVERFLOW", name)
+            elif kind == "i64":
+                value = f"({exceptional}) ? 0 : {value}"
+    elif op in ("min", "max"):
+        cmp = "<" if op == "min" else ">"
+        value = f"{a} {cmp} {b} ? {a} : {b}"
+    else:
+        value = f"{a} {op} {b}"
+    yield f"{dst} = {scalar(ins.result.kind, value)};"
+
+
 def instruction(ins, name, types, *, slot=var, fail=failure):
     op = ins.op
     args = list(map(slot, ins.args))
@@ -43,26 +92,33 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
             s = ins.literal
             rhs = (f"text_value({t}, (const unsigned char *){string(s)}, "
                    f"{len(s.encode('utf-8'))}, {len(s)})")
+        elif unsigned(kind):
+            rhs = f"unsigned_scalar({ins.literal}ULL)"
+        elif ins.literal == -(2**63):
+            rhs = "scalar(INT64_MIN)"
         else:
             rhs = f"scalar({int(ins.literal)}LL)"
     elif op in EQUALITY:
-        if tag(ins.args[0].kind) in ("int", "bool", "range"):
-            rhs = f"scalar({x}.n {op} {args[1]}.n)"
+        source = ins.args[0].kind
+        if tag(source) in SCALARS:
+            rhs = f"scalar({number(x, source)} {op} {number(args[1], source)})"
         else:
             rhs = f"scalar({'!' if op == '!=' else ''}equal({x}, {args[1]}))"
     elif op in ("not", "is_left"):
         rhs = f"scalar(!{x}.n)"
     elif op in ARITHMETIC | ORDER:
-        # Even the product of two int32 values is representable in int64.
-        a, b = [v + ".n" for v in args]
-        if "E_DIV_ZERO" in ins.failures:
-            yield f"if (!{b}) " + fail(ins, "E_DIV_ZERO", name)
-        if op in ("min", "max"):
-            cmp = "<" if op == "min" else ">"
-            rhs = f"scalar({a} {cmp} {b} ? {a} : {b})"
-        else:
-            operator = {"div": "/", "mod": "%"}.get(op, op)
-            rhs = f"scalar({a} {operator} {b})"
+        yield from arithmetic(ins, name, args, dst, fail)
+        return
+    elif op == "cast":
+        source = ins.args[0].kind
+        value = number(x, source)
+        a, b = INTEGER_BOUNDS[source]
+        lo, hi = INTEGER_BOUNDS[kind]
+        if a < lo:
+            yield f"if ({value} < {lo}LL) " + fail(ins, "E_OVERFLOW", name)
+        if b > hi:
+            yield f"if ({value} > {hi}LL) " + fail(ins, "E_OVERFLOW", name)
+        rhs = scalar(kind, value)
     elif op == "wide":
         rhs = x
     elif op in ("record", "pair", "array", "vec"):
@@ -103,19 +159,17 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
     elif op == "zip":
         rhs = f"zip_values({t}, {types[kind.items[0]]}, {x}, {args[1]})"
     elif op == "sum":
-        yield f"if (!checked_sum({x}.obj, &{dst})) " + fail(ins, "E_OVERFLOW", name)
+        yield f"if (!checked_sum({x}.obj, K_{kind.upper()}, &{dst})) " + fail(ins, "E_OVERFLOW", name)
         return
     elif op in ("to_vec", "sort"):
         rhs = f"copy_sequence({t}, {x}.obj)"
     else:
         raise ValueError(f"unknown instruction {op}")
     yield f"{dst} = {rhs};"
-    if tag(kind) not in ("int", "bool", "range"):
+    if tag(kind) not in SCALARS:
         yield f"if (!{dst}.obj) goto resource;"
     if op == "sort":
-        yield f"if (!sort_integers({dst}.obj)) goto resource;"
-    if "E_OVERFLOW" in ins.failures:
-        yield f"if ({dst}.n < INT32_MIN || {dst}.n > INT32_MAX) " + fail(ins, "E_OVERFLOW", name)
+        yield f"if (!sort_integers({dst}.obj, K_{kind.items[0].upper()})) goto resource;"
 
 
 def invoke(ins, name, site, target, params, args, direct):

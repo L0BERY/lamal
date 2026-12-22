@@ -164,7 +164,7 @@ The result is `32`. Try changing a price to `101` to see how the program reports
 | Feature | What it gives you |
 |---|---|
 | Pure functions and immutable values | Reproduce a failure from the source and its JSON arguments. |
-| Checked arithmetic | Detect overflow at the operation that caused it, even in optimized builds. |
+| [Checked integers](examples/v1/integers.la) | Use `int`, `i64`, `u8`, `u32` and `u64`. Arithmetic and conversions report overflow at the operation that caused it, even in optimized builds. |
 | Records, pairs, ranges, `opt` and `res` | Express valid inputs, missing values and recoverable errors in the type system. |
 | Strings, arrays and vectors | Process Unicode text and collections with `map`, `filter`, `fold`, `find` and `sort`. |
 | Local modules | Import a neighboring `limits.la` with `use limits` and call `(limits.clamp x 0 100)`. |

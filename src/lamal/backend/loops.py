@@ -1,7 +1,7 @@
 """Fuse single-use scalar pipelines while retaining eager error priority."""
 from collections import Counter
 
-from .instructions import failure, var
+from .instructions import failure, scalar, var
 from ..ir import Branch, Jump, Return
 
 
@@ -46,7 +46,7 @@ def fused(stages, name, ids):
     """Earlier stages run to completion even if a later stage fails first."""
     first, last = stages[0], stages[-1]
     src = var(first.args[0])
-    start = var(last.args[0]) if last.op == "fold" else "scalar(0)"
+    start = var(last.args[0]) if last.op == "fold" else scalar(last.result.kind, "0")
     yield "{ /* fused collection loop */"
     yield f"    const Object *source = {src}.obj;"
     yield "    if (source->len && frame - stack == CALL_LIMIT - 1) " + failure(first, "E_CALL_DEPTH", name)
@@ -61,8 +61,8 @@ def fused(stages, name, ids):
         if ins.op == "len":
             yield "        ++acc.n;"
         elif ins.op == "sum":
-            yield "        acc.n += item.n;"
-            yield f"        if (acc.n < INT32_MIN || acc.n > INT32_MAX) failed = {index};"
+            kind = ins.result.kind.upper()
+            yield f"        if (!accumulate(&acc, item, K_{kind})) failed = {index};"
         else:
             args = "acc, item" if ins.op == "fold" else "item"
             yield "        {"

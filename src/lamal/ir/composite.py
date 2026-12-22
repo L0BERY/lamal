@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 from ..types import Compound, tag
-from ..ops import HIGHER, SEQUENCES, MIN_INT, MAX_INT
+from ..ops import HIGHER, INTEGERS, SEQUENCES, MIN_INT, MAX_INT
 
 
 @lru_cache(maxsize=2048)
@@ -23,7 +23,7 @@ def valid(kind):
 
 def valid_node(kind):
     if not isinstance(kind, Compound):
-        return kind in ("int", "bool", "str")
+        return kind in INTEGERS or kind in ("bool", "str")
     k, args, bounds = kind.tag, kind.items, kind.numbers
     if k == "record":
         return (bool(kind.name) and not bounds and bool(args) and
@@ -79,6 +79,8 @@ def compatible(ins, args, target, signatures):
         return tag(x) in ("opt", "res") and target == "bool"
     if op == "wide":
         return tag(x) == "range" and target == "int"
+    if op == "cast":
+        return x in INTEGERS and target in INTEGERS
     if op == "fit":
         return x == "int" and tag(target) == "opt" and tag(target.items[0]) == "range"
     if tag(x) not in SEQUENCES | {"str"}:
@@ -93,9 +95,9 @@ def compatible(ins, args, target, signatures):
     if x == "str":
         return False
     if op == "sum":
-        return item == target == "int"
+        return item == target and item in INTEGERS
     if op == "sort":
-        return item == "int" and target == x
+        return item in INTEGERS and target == x
     if op == "push":
         return x.tag == "vec" and args[1] == item and x == target
     if op == "to_vec":

@@ -33,13 +33,15 @@ The native program reads exactly one UTF-8 JSON array from stdin and writes one 
 
 | Type | JSON representation |
 |---|---|
-| `int`, `range` | An integer literal without a fraction or exponent |
+| `int`, `i64`, `u8`, `u32`, `u64`, `range` | An integer literal within the declared bounds, without a fraction or exponent |
 | `bool`, `str` | A Boolean or a string within the language's character set |
 | `array`, `vec` | An array of elements. For `array`, the length must match exactly |
 | `pair A B` | A two-element array |
 | Record | An object with exactly the declared fields. Input field order is unrestricted, and output follows declaration order |
 | `opt T` | `{"none":true}` or `{"some":value}` |
 | `res T E` | `{"ok":value}` or `{"err":value}` |
+
+The new integer types in 0.5.0-dev use unquoted decimal JSON numbers. For example, an argument of type `u64` accepts `[18446744073709551615]`. Clients that store all JSON numbers as binary64 can lose precision above 2⁵³ − 1. Use an integer-preserving JSON parser for input, output and counterexamples.
 
 Output is compact, with no whitespace outside strings, literal Unicode characters, and the five escape sequences supported by the source language. There is no `null` value. An `err` value of type `res` is a normal result and exits with code 0. On a runtime failure, stdout is empty. Failed reads and writes report `E_IO` and exit with code 70. A write failure can leave partial output, which the caller must discard.
 
@@ -156,4 +158,6 @@ The [SMT translation](../src/lamal/symbolic.py) restricts inputs to their declar
 
 `sum`, `sort`, `repeat`, `filter`, `find` and `fold` use finite expansion. The verifier checks that the current path implies at most 32 iterations per operation. It checks every partial sum, each callback precondition, and the early exit of `find`. When coverage cannot be established, the solver can still search for a counterexample on executions of up to four iterations. A successful search requires replay. Incomplete coverage always prevents `proved`. `unknown` can often be resolved by adding a meaningful length precondition or using a fixed-size array.
 
-The default budget per function is 3,000 ms and 20,000 symbolic visits, including inlined calls and composite values. `--timeout-ms` accepts integers from 1 through 2147483647. Replay limits decoded inputs to 4,096 value nodes and checks a budget of one million elements for symbolic collection allocations. Missing Z3, recursion, exhausted limits, an inconclusive solver response or a replay mismatch produce `unknown`. Runtime checks remain active.
+The default budget per function is 3,000 ms and 20,000 symbolic visits, including inlined calls, composite values and repeated subexpressions expanded when binding a symbolic index. `--timeout-ms` accepts integers from 1 through 2147483647. The deadline covers symbolic analysis, solver checks and counterexample replay. Checks are cooperative, so individual solver calls may finish after the deadline.
+
+Replay limits decoded inputs to 4,096 value nodes and charges up to one million collection elements across all executed callbacks. An input is excluded from replay if any valid index of a `map` would require a truncated callback. Missing Z3, recursion, exhausted limits, an inconclusive solver response or a replay mismatch produce `unknown`. Runtime checks remain active.

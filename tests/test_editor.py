@@ -191,6 +191,26 @@ fn int g int b return (f ?)"""
         valid = cli("fill", self.src, "--hole", "1", data=b"none int")
         self.assertEqual(self.holes(valid.stdout.decode())[0]["exp"], "int")
 
+    def test_concat_index_infers_vector_only_for_non_string_items(self):
+        for item, expected in [("1", "vec int"), ("true", "vec bool"),
+                               ("pair 1 true", "vec pair int bool"), ('"x"', None)]:
+            with self.subTest(item=item):
+                holes = self.holes(f"fn bool f return == at concat ? ? 0 some {item}")
+                self.assertEqual([h["exp"] for h in holes], [expected, expected])
+
+    def test_map_links_same_shape_and_element_type(self):
+        defs = ("fn int id int x return x fn bool sign int x return > x 0 "
+                "fn bool keep bool x return x fn bool f return == ")
+        for operands in ("map id ? map id ?", "map sign ? map sign ?",
+                         "map sign map id ? map sign ?", "map id ? ?", "? map id ?"):
+            with self.subTest(operands=operands):
+                holes = self.holes(defs + operands)
+                self.assertEqual([h.get("related") for h in holes], [[1], [0]])
+        holes = self.holes(defs + "map sign ? map keep ?")
+        self.assertTrue(all("related" not in h for h in holes))
+        holes = self.holes(defs + "map sign ? map keep [array 0 bool]")
+        self.assertEqual(holes[0]["exp"], "array 0 int")
+
     def test_collection_constraints(self):
         for body, expected in [
             ("== map positive ? [array 1 bool true]", ["array 1 int"]),

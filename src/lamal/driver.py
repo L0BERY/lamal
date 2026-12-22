@@ -183,11 +183,24 @@ def dispatch(options):
         return status
 
 
+def flush_output():
+    try:
+        sys.stdout.flush()
+    except OSError:
+        # Avoid a second failed flush at shutdown (Python exit code 120).
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        raise
+
+
 def main(argv=None):
     options = None
     try:
-        options = arguments(argv)
-        return dispatch(options)
+        try:
+            options = arguments(argv)
+            return dispatch(options)
+        finally:
+            flush_output()
     except Diagnostic as exc:
         error = exc
     except OSError as exc:

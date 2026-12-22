@@ -4,7 +4,7 @@ import json
 from .constraints import Constraints, mismatch
 from .declarations import Records, groups, interval, number, size
 from .diagnostics import Diagnostic, RUN_CODES
-from .ops import ARITHMETIC, ORDER, LOGICAL, EQUALITY, HIGHER, SEQUENCES
+from .ops import ARITHMETIC, ORDER, LOGICAL, EQUALITY, HIGHER, INTEGERS, SEQUENCES
 from .syntax import Module, Node
 from .types import Compound, Example, Expr, Program, Signature, Step, Symbol, Variable, tag
 
@@ -45,6 +45,8 @@ def signatures(module, records):
 
 def check_constant(node):
     if node.tag == "atom" and node.token.kind in {"NUMBER", "STRING", "true", "false"}:
+        return
+    if node.text in INTEGERS and node.children[0].token.kind == "NUMBER":
         return
     if node.tag in {"vec", "array", "construct"}:
         items = node.children[2 if node.tag == "array" else 1:]
@@ -138,9 +140,19 @@ class Checker:
             arity(target, len(items), len(inputs))
             args = tuple(self.expression(item, t) for item, t in zip(items, inputs))
             return Expr("call" if key else "record", kind, target.span, args, key)
+        if op in INTEGERS:
+            # Parse typed literals directly, without passing through int32.
+            if parts[0].token.kind == "NUMBER":
+                return Expr("const", op, span, value=number(parts[0], op))
+            x = self.expression(parts[0])
+            self.constraints.require(x, x.kind, INTEGERS)
+            return Expr("cast", op, span, (x,))
         if op in ARITHMETIC | ORDER:
-            kind = "int" if op in ARITHMETIC else "bool"
-            return Expr(op, kind, span, tuple(self.expression(a, "int") for a in parts))
+            hint = expected if op in ARITHMETIC and expected in INTEGERS else None
+            x = self.expression(parts[0], hint)
+            self.constraints.require(x, x.kind, INTEGERS)
+            y = self.expression(parts[1], x.kind)
+            return Expr(op, x.kind if op in ARITHMETIC else "bool", span, (x, y))
         if op in LOGICAL:
             return Expr(op, "bool", span, tuple(self.expression(a, "bool") for a in parts))
         if op in EQUALITY | {"if"}:
@@ -271,9 +283,14 @@ class Checker:
         if op == "fix":
             n = size(parts[0])
         x = self.expression(parts[int(op == "fix")], hint)
-        item = self.constraints.require(x, x.kind, allowed, "int" if op in {"sum", "sort"} else None)
+        want = expected if op == "sum" and expected in INTEGERS else None
+        item = self.constraints.require(x, x.kind, allowed, want)
+        if op in {"sum", "sort"}:
+            self.constraints.require(x, item, INTEGERS)
         args = (x,)
-        if op in {"len", "sum"}:
+        if op == "sum":
+            result = item
+        elif op == "len":
             result = "int"
         elif op == "at":
             args += (self.expression(parts[1], "int"),)

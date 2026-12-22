@@ -66,6 +66,37 @@ class Driver(unittest.TestCase):
                 self.assertEqual(proc.stdout, b"")
                 self.assertEqual(json.loads(proc.stderr)["code"], "E_INPUT")
 
+    def test_number_error_paths(self):
+        self.src.write_text("type R int n bool b fn int main int x y vec int xs R row return x")
+        for opt in ("-O0", "-O2"):
+            self.invoke("build", self.src, "-o", self.exe, opt)
+            for data, path in [(b'[1.2,0,[],{"n":0,"b":true}]', "/0"),
+                               (b'[0,1e3,[],{"n":0,"b":true}]', "/1"),
+                               (b'[0,0,[1,2E-3],{"n":0,"b":true}]', "/2/1"),
+                               (b'[0,0,[],{"n":3.0,"b":true}]', "/3/n"),
+                               (b'[0,0,[],{"b":true,"n":3.0}]', "/3/n")]:
+                with self.subTest(opt=opt, data=data):
+                    err = self.invoke(native=True, data=data, status=3).stderr
+                    self.assertEqual(json.loads(err)["path"], path)
+
+    @unittest.skipUnless(Path("/dev/full").exists(), "requires /dev/full")
+    def test_compiler_output_errors(self):
+        self.src.write_text("fn int main return ?")
+        with open("/dev/full", "wb") as stream:
+            for cmd in ("fmt", "interface", "holes", "fill"):
+                with self.subTest(cmd=cmd):
+                    args = ["--hole", "0"] if cmd == "fill" else []
+                    proc = subprocess.run([P, cmd, self.src, *args], input=b"1",
+                                          stdout=stream, stderr=subprocess.PIPE, timeout=10)
+                    self.assertEqual(proc.returncode, 70)
+                    self.assertEqual(json.loads(proc.stderr)["code"], "E_IO")
+            # Force an intermediate write before the final flush.
+            self.src.write_text("\n".join(f"fn int f{i} return ?" for i in range(1000)))
+            proc = subprocess.run([P, "holes", self.src], stdout=stream,
+                                  stderr=subprocess.PIPE, timeout=10)
+            self.assertEqual(proc.returncode, 70)
+            self.assertEqual(json.loads(proc.stderr)["code"], "E_IO")
+
     def test_no_args(self):
         self.src.write_text("fn bool main return true")
         self.assertEqual(self.invoke("run", self.src, data=b"[]").stdout, b"true\n")

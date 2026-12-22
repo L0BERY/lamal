@@ -7,7 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum Kind { K_INT, K_BOOL, K_RANGE, K_STR, K_OPT, K_RES, K_PAIR, K_RECORD, K_ARRAY, K_VEC };
+enum Kind { K_INT, K_I64, K_U8, K_U32, K_U64, K_BOOL, K_RANGE, K_STR,
+            K_OPT, K_RES, K_PAIR, K_RECORD, K_ARRAY, K_VEC };
 
 typedef struct {
     enum Kind kind;
@@ -20,7 +21,10 @@ typedef struct {
 
 /* Generated descriptor table follows this header. */
 typedef struct Object Object;
-typedef struct { int64_t n; Object *obj; } Value;
+typedef struct {
+    union { int64_t n; uint64_t u; };
+    Object *obj;
+} Value;
 struct Object {
     size_t refs, len, bytes;
     int type;
@@ -35,7 +39,12 @@ typedef struct {
     const char *diagnostic;
 } Outcome;
 
-static Value scalar(int64_t n) { return (Value){n, NULL}; }
+static Value scalar(int64_t n) { return (Value){.n = n}; }
+static Value unsigned_scalar(uint64_t u) { return (Value){.u = u}; }
+
+static bool is_unsigned(enum Kind k) {
+    return k == K_U8 || k == K_U32 || k == K_U64;
+}
 
 static Value retain(Value v) {
     if (v.obj) ++v.obj->refs;
@@ -65,7 +74,7 @@ static Value object(int type) {
         p->type = type;
         p->refs = 1;
     }
-    return (Value){0, p};
+    return (Value){.obj = p};
 }
 
 static bool packed(int type);
@@ -208,17 +217,22 @@ static int ascending(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+static int ascending_unsigned(const void *a, const void *b) {
+    uint64_t x = ((const Value *)a)->u, y = ((const Value *)b)->u;
+    return (x > y) - (x < y);
+}
+
 static int ascending_int(const void *a, const void *b) {
     int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
     return (x > y) - (x < y);
 }
 
 /* The caller owns a fresh copy. A failed scratch allocation leaves it intact. */
-static bool sort_integers(Object *xs) {
+static bool sort_integers(Object *xs, enum Kind kind) {
     size_t n = xs->len;
     if (n < 2) return true;
     if (!xs->ints) {
-        qsort(xs->items, n, sizeof(Value), ascending);
+        qsort(xs->items, n, sizeof(Value), is_unsigned(kind) ? ascending_unsigned : ascending);
         return true;
     }
     int32_t *a = xs->ints;
@@ -265,18 +279,27 @@ static bool sort_integers(Object *xs) {
     return true;
 }
 
-static bool checked_sum(const Object *xs, Value *out) {
-#if P_FAST && defined(__GNUC__)
-    int32_t total = 0;
-    for (size_t i = 0; i < xs->len; ++i)
-        if (__builtin_add_overflow(total, xs->ints[i], &total)) return false;
-#else
-    int64_t total = 0;
-    for (size_t i = 0; i < xs->len; ++i) {
-        total += item_at(xs, i).n;
-        if (total < INT32_MIN || total > INT32_MAX) return false;
+static bool accumulate(Value *total, Value item, enum Kind kind) {
+    if (is_unsigned(kind)) {
+        if (__builtin_add_overflow(total->u, item.u, &total->u)) return false;
+        if (kind == K_U8) return total->u <= UINT8_MAX;
+        if (kind == K_U32) return total->u <= UINT32_MAX;
+        return true;
     }
-#endif
-    *out = scalar(total);
+    if (__builtin_add_overflow(total->n, item.n, &total->n)) return false;
+    return kind == K_I64 || (total->n >= INT32_MIN && total->n <= INT32_MAX);
+}
+
+static bool checked_sum(const Object *xs, enum Kind kind, Value *out) {
+    if (xs->ints) {
+        int32_t total = 0;
+        for (size_t i = 0; i < xs->len; ++i)
+            if (__builtin_add_overflow(total, xs->ints[i], &total)) return false;
+        *out = scalar(total);
+        return true;
+    }
+    *out = is_unsigned(kind) ? unsigned_scalar(0) : scalar(0);
+    for (size_t i = 0; i < xs->len; ++i)
+        if (!accumulate(out, xs->items[i], kind)) return false;
     return true;
 }

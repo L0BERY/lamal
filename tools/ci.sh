@@ -27,7 +27,7 @@ for sample in bench/native/*.la bench/collections/*.la; do
     ./bin/lamal test "$sample" -O2
 done
 python3 -m unittest discover -s experiment -v
-python3 tools/check_spec.py --core --compiler ./bin/lamal --release 0.4
+python3 tools/check_spec.py --core --compiler ./bin/lamal --release 0.5
 python3 -m unittest discover -s tests -v
 python3 tools/check_memory.py
 python3 tools/check_proofs.py

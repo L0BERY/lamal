@@ -48,7 +48,7 @@ class Constraints:
     def bind(self, node, var, kind):
         self.bindings[var] = kind
         if var in self.restrictions:
-            allowed, item = self.restrictions.pop(var)
+            allowed, item, _ = self.restrictions.pop(var)
             self.require(node, kind, allowed, item)
 
     def unify(self, node, expected, actual):
@@ -74,7 +74,7 @@ class Constraints:
         kind = self.head(kind)
         if isinstance(kind, Variable):
             if kind in self.restrictions:
-                previous, element = self.restrictions[kind]
+                previous, element, _ = self.restrictions[kind]
                 if not allowed & previous:
                     mismatch(node, "|".join(sorted(allowed)), "|".join(sorted(previous)))
                 allowed = allowed & previous
@@ -91,7 +91,7 @@ class Constraints:
                     self.unify(node, item, "str")
                 item = "str"
             else:
-                self.restrictions[kind] = allowed, item
+                self.restrictions[kind] = allowed, item, node
             return item
 
         if tag(kind) not in allowed:
@@ -112,15 +112,32 @@ class Constraints:
         # Equality with a later operand can determine the input shape of a map.
         target = Variable()
         self.require(node, target, SEQUENCES, output)
-        self.maps.append((node, source, item, target))
+        self.maps.append((node, source, item, target, output))
         return target
 
-    def diagnostics(self):
-        for node, source, item, target in reversed(self.maps):
+    def finish_sequences(self):
+        # Indexing a string always produces a string. A later constraint on
+        # the element can rule that alternative out for an earlier concat.
+        for kind, (allowed, item, node) in list(self.restrictions.items()):
+            if "str" in allowed and item is not None:
+                element = self.head(item)
+                if not isinstance(element, Variable) and element != "str":
+                    self.require(node, kind, allowed - {"str"}, item)
+
+        # A map preserves the container and its length. Traverse from consumers
+        # to producers, sharing a type variable per element type in each chain.
+        shapes = {}
+        for node, source, item, target, output in reversed(self.maps):
             result = self.head(target)
             if isinstance(result, Compound):
                 self.unify(node, Compound(result.tag, (item,), result.numbers), source)
+            else:
+                family = shapes.setdefault(result, {output: result})
+                self.unify(node, source, family.setdefault(item, source))
+                shapes[self.head(source)] = family
 
+    def diagnostics(self):
+        self.finish_sequences()
         linked = {}
         kinds = [self.resolve(t) for _, _, t in self.holes]
         for i, kind in enumerate(kinds):

@@ -4,7 +4,7 @@
 
 [Grammar](../spec/language.lark) · [Interface and diagnostics](protocol.md) · [Examples](../examples) · [Compiler plan](compiler.md)
 
-The [0.4 compiler](release-0.4.md) supports all types in section 5, the operations in sections 6–8, modules, recursion, contracts, tests, and checked substitutions.
+The 0.5.0 development compiler adds four fixed-width integer types to the [0.4 language](release-0.4.md). The new names `i64`, `u8`, `u32` and `u64` are reserved. Rename any older identifiers that use these names.
 
 ## 1. Purpose and scope
 
@@ -48,7 +48,7 @@ Each fragment was measured separately without LF using the experiment's vocabula
 - Separators are ASCII space, tab, and LF. Outside a string, `#` starts a comment ending at LF or EOF. A comment acts as a separator. Line breaks otherwise have no special meaning. Indentation is insignificant.
 - Tokens require at least one separator except adjacent to `(`, `)`, `[`, and `]`. Thus `+ x 1` is valid, while `+x 1` and `x+1` produce `E_LEX`. `-2` is one integer literal; `- 2 1` is subtraction. A dot within a qualified name belongs to the token.
 - Value, field, function, and module names match `[a-z][a-z0-9_]*`. Record names match `[A-Z][a-zA-Z0-9]*`. Names are case-sensitive. All quoted alphabetic terminals in the grammar are reserved, including `result`, in both parts of a qualified name.
-- An integer is `0` or an optional minus sign followed by decimal digits beginning with 1–9. `+1`, `01`, `-0`, and digit separators are forbidden. A lexically valid integer outside the `int` range produces `E_RANGE`.
+- An integer is `0` or an optional minus sign followed by decimal digits beginning with 1–9. `+1`, `01`, `-0`, and digit separators are forbidden. An unprefixed integer has type `int`. A typed literal uses the range of its explicit prefix. A literal outside its range produces `E_RANGE`.
 - Strings use double quotes. Literal Unicode scalar values are allowed except U+0000–U+001F, double quote, and backslash. Exactly five escapes are supported: escaped double quote, escaped backslash, newline, carriage return, and tab. Unicode normalization is not performed.
 - `?` occupies one expression during editing. It produces `E_HOLE` in a complete source file. It is syntactically invalid in a type, name, or numeric type parameter.
 
@@ -122,6 +122,10 @@ In the tables, `A`, `B`, `E`, and `T` denote arbitrary concrete types. `N`, `L`,
 | Type | Values and static constraints |
 |---|---|
 | `int` | Signed integer from −2,147,483,648 to 2,147,483,647 |
+| `i64` | Signed integer from −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 |
+| `u8` | Unsigned integer from 0 to 255 |
+| `u32` | Unsigned integer from 0 to 4,294,967,295 |
+| `u64` | Unsigned integer from 0 to 18,446,744,073,709,551,615 |
 | `bool` | `true` or `false` |
 | `str` | Sequence of Unicode scalar values from the decoded string literal alphabet |
 | `range L H` | Integer in the inclusive interval, with `L <= H` |
@@ -136,20 +140,28 @@ Composite types are equal when their constructors, numeric parameters, and corre
 
 ### Expression type inference
 
-- For `+ a b`, both operands must be `int` and the result is `int`.
+- For `+ a b`, both operands must have the same integer type. The result has that type. Adding `1` to a `u8` requires `+ x u8 1`.
 - For `if c a b`, `c` must be `bool` and the branches must have equal types. Even statically unreachable branches are checked.
 - Function declarations and field types are resolved from the symbol table. Every occurrence of a metavariable in an operation signature must agree.
 - Complete expressions are typed bottom up. The editor also propagates expected types top down. Uncertainty introduced by `?` is permitted only in the editor.
 
 ## 6. Scalar operations and branching
 
+Here `I` stands for one of `int`, `i64`, `u8`, `u32`, or `u64`. A type before a decimal literal sets its width directly, so `u64 18446744073709551615` is valid. A type before another integer expression converts its value after evaluating it. A failed conversion produces `E_OVERFLOW` at the conversion. The distinction matters for `u8 256` (static `E_RANGE`) and `u8 + 255 1` (runtime `E_OVERFLOW`). Use `wide` to convert a `range` to `int` first. Bounds, sizes, indices and repetition counts remain `int`.
+
+```lamal
+fn u64 product u32 x y
+return * u64 x u64 y
+test u32 4294967295 u32 2 u64 8589934590
+```
+
 | Form | Result | Rule |
 |---|---|---|
-| `+ x y`, `- x y`, `* x y` | `int` | Both operands are `int`; each result is checked for overflow |
-| `div x y` | `int` | Integer division truncated toward zero |
-| `mod x y` | `int` | Remainder; a nonzero remainder has the sign of `x` |
-| `min x y`, `max x y` | `int` | Smaller or larger of two integers |
-| `< x y`, `<= x y`, `> x y`, `>= x y` | `bool` | Signed integer comparison |
+| `+ x y`, `- x y`, `* x y` | `I` | Both operands have type `I`. Each result is checked for overflow |
+| `div x y` | `I` | Divide two values of type `I`, truncating toward zero |
+| `mod x y` | `I` | Remainder of two values of type `I`. A nonzero remainder has the sign of `x` |
+| `min x y`, `max x y` | `I` | Smaller or larger of two values of type `I` |
+| `< x y`, `<= x y`, `> x y`, `>= x y` | `bool` | Compare two values of the same integer type |
 | `== x y`, `!= x y` | `bool` | Structural equality or inequality of values of the same type |
 | `not b`, `and a b`, `or a b` | `bool` | Boolean operands; `and` and `or` short-circuit |
 | `if c x y` | `T` | Evaluate only `x` when `c` is true, otherwise only `y` |
@@ -157,7 +169,7 @@ Composite types are equal when their constructors, numeric parameters, and corre
 | `fit L H x` | `opt range L H` | Convert an `int`; return no value if it is outside the bounds |
 | `wide x` | `int` | Explicitly widen any range value |
 
-Arithmetic is defined over mathematical integers with a bounds check at each node. A result outside `int` produces `E_OVERFLOW`. A zero divisor in `div` or `mod` produces `E_DIV_ZERO`. `div -2147483648 -1` overflows. `mod -2147483648 -1` is defined as `0`, since the intermediate quotient is mathematical. For example, `div -7 3` yields `-2` and `mod -7 3` yields `-1`.
+Arithmetic is defined over mathematical integers with a bounds check at each node. A result outside its type produces `E_OVERFLOW`, including unsigned subtraction below zero. A zero divisor in `div` or `mod` produces `E_DIV_ZERO`. For both signed types, dividing the minimum value by −1 overflows and taking its remainder by −1 gives zero. For example, `div -7 3` yields `-2` and `mod -7 3` yields `-1`.
 
 Composite comparisons require matching variant tags, lengths, and corresponding components. Element and code-point order matter. Addresses and storage representation are unobservable. In `and false b` and `or true b`, the right operand is not evaluated.
 
@@ -214,8 +226,8 @@ In the table, `S T` means `vec T` or `array N T`. The same `S` in the result pre
 | `to_vec xs` | `array N T` | `vec T` with the same elements |
 | `fix N xs` | `N >= 0`, `vec T` | `opt array N T`, successful only on an exact length match |
 | `zip xs ys` | Sequences of `A` and `B` of either kind | `vec pair A B`, stopping at the shorter sequence |
-| `sum xs` | `S int` | `int`, checked left-to-right addition starting at zero |
-| `sort xs` | `S int` | `S int` in nondecreasing order |
+| `sum xs` | `S I` | `I`, checked left-to-right addition starting at zero in the element type |
+| `sort xs` | `S I` | `S I` in nondecreasing order |
 | `map f xs` | `f(T) → B`, `S T` | `S B`, call `f` for each element |
 | `filter f xs` | `f(T) → bool`, `S T` | `vec T`, retaining matching elements in order |
 | `find f xs` | `f(T) → bool`, `S T` | `opt T`, stop at the first match |

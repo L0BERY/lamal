@@ -65,6 +65,7 @@ class Function:
 
 EXITS = {
     "call": ("E_CALL_DEPTH",),
+    "cast": ("E_OVERFLOW",),
     "+": ("E_OVERFLOW",), "-": ("E_OVERFLOW",), "*": ("E_OVERFLOW",),
     "div": ("E_DIV_ZERO", "E_OVERFLOW"), "mod": ("E_DIV_ZERO",),
     "in": ("E_IN",), "assert": ("E_ASSERT",), "out": ("E_OUT",),

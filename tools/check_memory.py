@@ -155,6 +155,26 @@ def check(work, fast):
                                          (0, None, sorted(xs + xs + [0])))
     if not count:
         raise AssertionError("fault injection was inactive")
+    # Exercise arithmetic that would be undefined with unchecked C operators.
+    numeric = """
+        fn i64 quotient i64 a b return div a b
+        test i64 -9223372036854775808 i64 -1 fails E_OVERFLOW
+        fn i64 remainder i64 a b return mod a b
+        test i64 -9223372036854775808 i64 -1 i64 0
+        fn i64 total vec i64 xs return sum xs
+        test [vec i64 i64 9223372036854775807 i64 1] fails E_OVERFLOW
+        fn u64 product u64 a b return * a b
+        test u64 18446744073709551615 u64 2 fails E_OVERFLOW
+        fn u8 narrow i64 n return u8 n
+        test i64 -1 fails E_OVERFLOW
+    """
+    project = session.analyze(path, raw=numeric.encode())
+    graph = lower_project(project)
+    if fast:
+        graph = optimize(graph)
+    tests = [(name, test) for name, f in project.functions.items() for test in f.tests]
+    compile_native(exe, emit_graph(graph, tests=tests, fast=fast))
+    require(run(exe), 0, None, {"passed": 5, "failed": 0})
     print(f"ASan/LSan/UBSan passed (optimized={fast}). All 8 runtime errors, E_INPUT, E_TEST, {count} allocation failures.")
 
 

@@ -1,0 +1,17 @@
+fn u64 widen u32 x
+return u64 x
+
+fn u64 total vec u32 xs
+return sum map widen xs
+test [vec u32 u32 4294967295 u32 1] u64 4294967296
+
+fn u8 byte i64 x
+return u8 x
+test i64 255 u8 255
+test i64 -1 fails E_OVERFLOW
+
+fn i64 previous i64 x
+in > x i64 -9223372036854775808
+return - x i64 1
+out < result x
+test i64 0 i64 -1

@@ -16,7 +16,8 @@ SPEC = ROOT / "spec"
 GRAMMAR = Lark.open(str(SPEC / "language.lark"), parser="lalr", lexer="basic",
                     keep_all_tokens=True)
 KEYWORDS = {t.pattern.value for t in GRAMMAR.terminals
-            if t.pattern.type == "str" and t.pattern.value.isalpha()}
+            if t.pattern.type == "str" and t.pattern.value.isidentifier()}
+RELEASES = ("0.1", "0.2", "0.3", "0.4", "0.5", "1.0")
 SCHEMA = json.loads((SPEC / "diagnostic.schema.json").read_text(encoding="utf-8"))
 Draft202012Validator.check_schema(SCHEMA)
 DIAGNOSTIC = Draft202012Validator(SCHEMA)
@@ -100,7 +101,7 @@ def check_cases(cases):
         key, phase = case["id"], case["phase"]
         require(key not in seen, key)
         seen.add(key)
-        require(case.get("since") in ("0.1", "0.2", "0.3", "0.4", "1.0"), key)
+        require(case.get("since") in RELEASES, key)
         require(("error" in case) != ("value" in case), key)
         if "error" in case:
             require(CODES.get(case["error"]) == phase, key)
@@ -168,7 +169,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--core", action="store_true", help="Compile compatible examples with probe.py")
     cli.add_argument("--compiler", type=Path, help="Run fixtures for the selected release")
-    cli.add_argument("--release", choices=("0.1", "0.2", "0.3", "0.4", "1.0"), default="0.4")
+    cli.add_argument("--release", choices=RELEASES, default="0.5")
     args = cli.parse_args()
     cases = json.loads((SPEC / "cases.json").read_text(encoding="utf-8"))
     check_cases(cases)

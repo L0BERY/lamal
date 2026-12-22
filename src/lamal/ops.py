@@ -1,5 +1,16 @@
 """Operator roles shared by parsing, type checking and IR verification."""
-UNARY = set("not wide first second some len to_vec sum sort".split())
+MIN_INT, MAX_INT = -(2**31), 2**31 - 1
+INTEGER_BOUNDS = {
+    "int": (MIN_INT, MAX_INT),
+    "i64": (-(2**63), 2**63 - 1),
+    "u8": (0, 255),
+    "u32": (0, 2**32 - 1),
+    "u64": (0, 2**64 - 1),
+}
+INTEGERS = frozenset(INTEGER_BOUNDS)
+SCALARS = INTEGERS | {"bool", "range"}
+
+UNARY = set("not wide first second some len to_vec sum sort".split()) | INTEGERS
 BINARY = set("+ - * div mod min max < <= > >= == != and or pair at push concat zip".split())
 ARITHMETIC = {"+", "-", "*", "div", "mod", "min", "max"}
 ORDER = {"<", "<=", ">", ">="}
@@ -11,7 +22,7 @@ KEYWORDS = (UNARY | BINARY | set("""
     fold repeat
 """.split()))
 TYPE_FORMS = {
-    "int": "", "bool": "", "str": "", "range": "nn", "array": "nt",
+    **dict.fromkeys(INTEGERS, ""), "bool": "", "str": "", "range": "nn", "array": "nt",
     "vec": "t", "opt": "t", "pair": "tt", "res": "tt",
 }
 # e expression, t type, n integer token, v name, f function reference
@@ -21,7 +32,6 @@ FORMS = {
     "none": "t", "ok": "tte", "err": "tte",
     "map": "fe", "filter": "fe", "find": "fe", "fold": "fee", "repeat": "fee",
 }
-MIN_INT, MAX_INT = -(2**31), 2**31 - 1
 HIGHER = {"map", "filter", "fold", "find", "repeat"}
 SEQUENCES = {"array", "vec"}
 

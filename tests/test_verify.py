@@ -185,6 +185,35 @@ class Verification(ProjectTest):
         self.assertEqual(len(bad.diagnostic.info["args"][0]), 40)
         self.prove("fn vec int main vec int xs return push xs 5", "unknown")
 
+    def test_map_cannot_hide_incomplete_callback_in_replay(self):
+        prefix = ("fn int id int x return x fn int costly int n in >= n 0 "
+                  "return repeat id n 0 fn vec int main return map costly ")
+        with patch("lamal.verify.execute") as replay:
+            result = self.prove(prefix + "[vec int 1 500000] out false", "unknown")
+            replay.assert_not_called()
+            self.assertIn("iteration bound", result.diagnostic.info["reason"])
+        self.prove(prefix + "[vec int 1 2] out false", "counterexample", "E_OUT")
+        self.prove(prefix + "[vec int] out false", "counterexample", "E_OUT")
+
+    def test_expanding_sequence_terms_respect_symbolic_budget(self):
+        source = ("fn vec int dup vec int xs return concat xs xs "
+                  "fn vec int grow int x return repeat dup 10 [vec int x] "
+                  "fn vec vec int main return map grow [vec int 1] out false")
+        result = self.prove(source, "unknown", node_limit=1000)
+        self.assertIn("limit", result.diagnostic.info["reason"])
+
+    def test_deadline_is_checked_during_replay(self):
+        now = [0]
+
+        def replay(*args, **kwargs):
+            now[0] = 4
+            return execute(*args, **kwargs)
+
+        with patch("lamal.verify.monotonic", side_effect=lambda: now[0]), \
+                patch("lamal.verify.execute", side_effect=replay):
+            result = self.prove("fn int main return 0 out false", "unknown")
+        self.assertEqual(result.diagnostic.info["reason"], "timeout")
+
     def test_higher_order_and_limits(self):
         self.prove("fn bool positive int x return > x 0 "
                    "fn vec int main array 3 int xs return filter positive xs "

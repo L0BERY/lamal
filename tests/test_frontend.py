@@ -49,7 +49,7 @@ class FrontEnd(unittest.TestCase):
                 self.error(text, code)
 
     def test_grammar_and_format(self):
-        self.assertEqual(KEYWORDS, {k for k in ops.KEYWORDS if k.isalpha()})
+        self.assertEqual(KEYWORDS, {k for k in ops.KEYWORDS if k.isidentifier()})
         examples = [f.read_text() for f in (ROOT / "examples").rglob("*.la")]
         for doc in [ROOT / "README.md", *(ROOT / "docs").glob("*.md")]:
             examples.extend(re.findall(r"^```lamal\n(.*?)^```$", doc.read_text(), re.M | re.S))
@@ -124,7 +124,7 @@ class FrontEnd(unittest.TestCase):
                     self.error(source, case["error"])
                     continue
                 tree(source)
-                if case["since"] > "0.4":
+                if case["since"] > "0.5":
                     continue
                 path = Path("fixture.la")
                 if case["phase"] != "run":

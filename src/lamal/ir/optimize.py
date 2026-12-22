@@ -4,11 +4,11 @@ import operator
 
 from . import Block, Branch, Instruction, Jump, Return, Value
 from .verify import verify
-from ..ops import MIN_INT, MAX_INT
+from ..ops import INTEGER_BOUNDS
 
 PURE = {"+": operator.add, "-": operator.sub, "*": operator.mul, "min": min, "max": max,
         "==": operator.eq, "!=": operator.ne, "<": operator.lt, "<=": operator.le,
-        ">": operator.gt, ">=": operator.ge, "not": operator.not_, "wide": int}
+        ">": operator.gt, ">=": operator.ge, "not": operator.not_, "wide": int, "cast": int}
 
 
 def fold(ins, constants):
@@ -27,8 +27,10 @@ def fold(ins, constants):
         value = q if ins.op == "div" else x - q * y
     else:
         return ins
-    if type(value) is int and not MIN_INT <= value <= MAX_INT:
-        return ins
+    if type(value) is int:
+        lo, hi = INTEGER_BOUNDS[ins.result.kind]
+        if not lo <= value <= hi:
+            return ins
     return Instruction("const", (), ins.result, ins.span, literal=value)
 
 

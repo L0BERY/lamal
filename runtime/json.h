@@ -72,14 +72,32 @@ static bool number(Reader *r, const Type *t, Value *out) {
     bool neg = r->c == '-';
     if (neg) advance(r);
     if (r->c < '0' || r->c > '9' || (neg && r->c == '0')) return false;
-    int64_t n = 0;
+    if (neg && is_unsigned(t->kind)) return false;
+    uint64_t limit;
+    switch (t->kind) {
+        case K_U8: limit = UINT8_MAX; break;
+        case K_U32: limit = UINT32_MAX; break;
+        case K_U64: limit = UINT64_MAX; break;
+        case K_I64: limit = (uint64_t)INT64_MAX + neg; break;
+        default: limit = (uint64_t)INT32_MAX + neg; break;
+    }
+    uint64_t n = 0;
     if (r->c == '0') advance(r);
     else do {
-        n = n * 10 + (r->c - '0');
-        if (n > (int64_t)INT32_MAX + neg) return false;
+        unsigned digit = (unsigned)(r->c - '0');
+        if (n > limit / 10 || (n == limit / 10 && digit > limit % 10)) return false;
+        n = n * 10 + digit;
         advance(r);
     } while (r->c >= '0' && r->c <= '9');
-    out->n = neg ? -n : n;
+    /* Reject the whole token here, before advancing to the next argument. */
+    if (r->c != EOF && r->c != ',' && r->c != ']' && r->c != '}' &&
+        r->c != ' ' && r->c != '\t' && r->c != '\r' && r->c != '\n') return false;
+    if (is_unsigned(t->kind)) {
+        out->u = n;
+        return true;
+    }
+    if (neg && n == (uint64_t)INT64_MAX + 1) out->n = INT64_MIN;
+    else out->n = neg ? -(int64_t)n : (int64_t)n;
     return t->kind != K_RANGE || (t->lo <= out->n && out->n <= t->hi);
 }
 
@@ -319,7 +337,8 @@ static bool read_value(Reader *r, int type, Value *out) {
         case K_BOOL:
             out->n = r->c == 't';
             return word(r, out->n ? "true" : "false");
-        case K_INT: case K_RANGE: return number(r, &types[type], out);
+        case K_INT: case K_RANGE: case K_I64: case K_U8: case K_U32: case K_U64:
+            return number(r, &types[type], out);
         case K_STR: return read_text(r, type, out);
         case K_ARRAY: case K_VEC: case K_PAIR: return read_list(r, type, out);
         case K_RECORD: return read_record(r, type, out);
@@ -359,7 +378,8 @@ static void print_value(FILE *stream, Value v, int type) {
     Object *obj = v.obj;
     switch (t->kind) {
         case K_BOOL: fputs(v.n ? "true" : "false", stream); break;
-        case K_RANGE: case K_INT: fprintf(stream, "%" PRId64, v.n); break;
+        case K_RANGE: case K_INT: case K_I64: fprintf(stream, "%" PRId64, v.n); break;
+        case K_U8: case K_U32: case K_U64: fprintf(stream, "%" PRIu64, v.u); break;
         case K_STR: print_text(stream, obj->data); break;
         case K_RES: case K_OPT:
             if (t->kind == K_OPT && v.n) {

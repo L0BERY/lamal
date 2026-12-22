@@ -2,12 +2,13 @@
 from graphlib import CycleError, TopologicalSorter
 
 from .diagnostics import Diagnostic
-from .ops import MAX_INT, MIN_INT
+from .ops import INTEGERS, INTEGER_BOUNDS
 from .types import Compound
 
 
-def number(node):
-    if len(node.text) > 11 or not MIN_INT <= int(node.text) <= MAX_INT:
+def number(node, kind="int"):
+    lo, hi = INTEGER_BOUNDS[kind]
+    if len(node.text) > 20 or not lo <= int(node.text) <= hi:
         raise Diagnostic("E_RANGE", node.span)
     return int(node.text)
 
@@ -28,7 +29,7 @@ def interval(lo, hi):
 
 def annotation(node, resolve):
     op, items = node.text, node.children
-    if op in ("int", "bool", "str"):
+    if op in INTEGERS or op in ("bool", "str"):
         return op
     if op == "range":
         return interval(*items)
