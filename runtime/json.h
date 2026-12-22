@@ -1,0 +1,322 @@
+/* Schema-directed JSON. A reader consumes either stdin or one embedded test
+   literal. An unsuccessful read can leave a partially built, owned value. */
+typedef struct {
+    const unsigned char *source;
+    int c;
+    bool oom;
+    size_t bad;
+} Reader;
+
+static void advance(Reader *r) {
+    if (!r->source) r->c = getchar();
+    else r->c = *r->source ? *r->source++ : EOF;
+}
+
+static Reader reader(const char *source) {
+    Reader r = {.source = (const unsigned char *)source, .bad = SIZE_MAX};
+    advance(&r);
+    return r;
+}
+
+static void whitespace(Reader *r) {
+    while (r->c == ' ' || r->c == '\t' || r->c == '\n' || r->c == '\r') advance(r);
+}
+
+static bool accept(Reader *r, int c) {
+    whitespace(r);
+    if (r->c != c) return false;
+    advance(r);
+    return true;
+}
+
+static bool word(Reader *r, const char *s) {
+    for (; *s; ++s) {
+        if (r->c != *s) return false;
+        advance(r);
+    }
+    return true;
+}
+
+static bool number(Reader *r, const Type *t, Value *out) {
+    bool neg = r->c == '-';
+    if (neg) advance(r);
+    if (r->c < '0' || r->c > '9' || (neg && r->c == '0')) return false;
+    int64_t n = 0;
+    if (r->c == '0') advance(r);
+    else do {
+        n = n * 10 + (r->c - '0');
+        if (n > (int64_t)INT32_MAX + neg) return false;
+        advance(r);
+    } while (r->c >= '0' && r->c <= '9');
+    out->n = neg ? -n : n;
+    return t->kind != K_RANGE || (t->lo <= out->n && out->n <= t->hi);
+}
+
+static int hex4(Reader *r) {
+    int value = 0;
+    for (int i = 0; i < 4; ++i) {
+        int c = r->c;
+        value *= 16;
+        if ('0' <= c && c <= '9') value += c - '0';
+        else if ('a' <= c && c <= 'f') value += c - 'a' + 10;
+        else if ('A' <= c && c <= 'F') value += c - 'A' + 10;
+        else return -1;
+        advance(r);
+    }
+    return value;
+}
+
+/* Return a scalar or -1. Reject overlong UTF-8 and unpaired surrogates. */
+static int codepoint(Reader *r) {
+    int c = r->c;
+    if (c < 32) return -1;
+    advance(r);
+    if (c == '\\') {
+        c = r->c;
+        if (c == EOF) return -1;
+        advance(r);
+        switch (c) {
+            case '"': case '\\': case '/': return c;
+            case 'n': return '\n';
+            case 'r': return '\r';
+            case 't': return '\t';
+            case 'u':
+                c = hex4(r);
+                if (c >= 0xd800 && c <= 0xdbff) {
+                    if (!word(r, "\\u")) return -1;
+                    int low = hex4(r);
+                    if (low < 0xdc00 || low > 0xdfff) return -1;
+                    c = 0x10000 + (c - 0xd800) * 1024 + (low - 0xdc00);
+                }
+                if (c < 32 && c != '\n' && c != '\r' && c != '\t') return -1;
+                break;
+            default: return -1;
+        }
+    } else if (c >= 128) {
+        if (c < 0xc2 || c > 0xf4) return -1;
+        int n = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+        c &= 0x7f >> (n + 1);
+        for (int i = 0; i < n; ++i) {
+            if ((r->c & 0xc0) != 0x80 || r->c == EOF) return -1;
+            c = (c << 6) | (r->c & 0x3f);
+            advance(r);
+        }
+        if ((n == 2 && c < 0x800) || (n == 3 && c < 0x10000)) return -1;
+    }
+    return c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff) ? -1 : c;
+}
+
+static bool no_memory(Reader *r) {
+    r->oom = true;
+    return false;
+}
+
+static bool read_text(Reader *r, int type, Value *out) {
+    if (!accept(r, '"')) return false;
+    *out = object(type);
+    Object *s = out->obj;
+    if (!s) return no_memory(r);
+    size_t capacity = 32;
+    s->data = malloc(capacity);
+    if (!s->data) return no_memory(r);
+    while (r->c != '"') {
+        int c = codepoint(r);
+        if (c < 0 || s->len == INT32_MAX) return false;
+        if (capacity - s->bytes < 5) {
+            if (capacity > SIZE_MAX / 2) return no_memory(r);
+            unsigned char *data = realloc(s->data, capacity *= 2);
+            if (!data) return no_memory(r);
+            s->data = data;
+        }
+        int n = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+        static const int lead[] = {0, 0xc0, 0xe0, 0xf0};
+        s->data[s->bytes++] = (unsigned char)(lead[n] | (c >> (6 * n)));
+        while (n > 0) s->data[s->bytes++] = (unsigned char)(0x80 | ((c >> (6 * --n)) & 63));
+        ++s->len;
+    }
+    advance(r);
+    s->data[s->bytes] = 0;
+    return true;
+}
+
+static bool read_value(Reader *r, int type, Value *out);
+
+static bool read_list(Reader *r, int type, Value *out) {
+    const Type *t = &types[type];
+    if (!accept(r, '[')) return false;
+    *out = object(type);
+    Object *xs = out->obj;
+    if (!xs) return no_memory(r);
+    size_t capacity = 0;
+    size_t limit = t->kind == K_PAIR ? 2 : t->kind == K_ARRAY ? t->count : INT32_MAX;
+    while (!accept(r, ']')) {
+        size_t i = xs->len;
+        if (i == limit || (i && !accept(r, ','))) return false;
+        if (i == capacity) {
+            capacity = capacity ? capacity * 2 : 4;
+            if (capacity > limit) capacity = limit;
+            if (capacity > SIZE_MAX / sizeof(Value)) return no_memory(r);
+            Value *items = realloc(xs->items, capacity * sizeof(Value));
+            if (!items) return no_memory(r);
+            xs->items = items;
+        }
+        xs->items[xs->len++] = scalar(0);
+        int element = t->kind == K_PAIR && i ? t->b : t->a;
+        if (!read_value(r, element, &xs->items[i])) return false;
+    }
+    return t->kind == K_VEC || xs->len == limit;
+}
+
+static bool read_record(Reader *r, int type, Value *out) {
+    const Type *t = &types[type];
+    if (!accept(r, '{')) return false;
+    *out = sequence(type, t->count);
+    if (!out->obj) return no_memory(r);
+    bool *seen = calloc(t->count, sizeof(bool));
+    if (!seen) return no_memory(r);
+    bool valid = true;
+    for (size_t i = 0; i < t->count && valid; ++i) {
+        Value key = scalar(0);
+        valid = (!i || accept(r, ',')) && read_text(r, P_STRING, &key) && accept(r, ':');
+        size_t j = 0;
+        if (valid) {
+            while (j < t->count && strcmp(t->names[j], (char *)key.obj->data)) ++j;
+            valid = j < t->count && !seen[j];
+        }
+        release(key);
+        if (valid) {
+            seen[j] = true;
+            valid = read_value(r, t->fields[j], &out->obj->items[j]);
+        }
+    }
+    free(seen);
+    return valid && accept(r, '}');
+}
+
+static bool read_variant(Reader *r, int type, Value *out) {
+    bool opt = types[type].kind == K_OPT;
+    Value key = scalar(0);
+    bool valid = accept(r, '{') && read_text(r, P_STRING, &key) && accept(r, ':');
+    bool left = valid && !strcmp((char *)key.obj->data, opt ? "some" : "ok");
+    bool right = valid && !strcmp((char *)key.obj->data, opt ? "none" : "err");
+    release(key);
+    if (!left && !right) return false;
+    bool empty = opt && right;
+    *out = sequence(type, empty ? 0 : 1);
+    if (!out->obj) return no_memory(r);
+    out->n = right;
+    whitespace(r);
+    valid = empty ? word(r, "true") :
+        read_value(r, left ? types[type].a : types[type].b, out->obj->items);
+    return valid && accept(r, '}');
+}
+
+static bool read_value(Reader *r, int type, Value *out) {
+    whitespace(r);
+    switch (types[type].kind) {
+        case K_BOOL:
+            out->n = r->c == 't';
+            return word(r, out->n ? "true" : "false");
+        case K_INT: case K_RANGE: return number(r, &types[type], out);
+        case K_STR: return read_text(r, type, out);
+        case K_ARRAY: case K_VEC: case K_PAIR: return read_list(r, type, out);
+        case K_RECORD: return read_record(r, type, out);
+        case K_OPT: case K_RES: return read_variant(r, type, out);
+    }
+    abort();
+}
+
+static bool read_args(Reader *r, Value *args, size_t count, const int *signature) {
+    if (!accept(r, '[')) return false;
+    for (size_t i = 0; i < count; ++i) {
+        r->bad = i;
+        if ((i && !accept(r, ',')) || !read_value(r, signature[i], &args[i])) return false;
+    }
+    r->bad = SIZE_MAX;
+    if (!accept(r, ']')) return false;
+    whitespace(r);
+    return r->c == EOF && (r->source || !ferror(stdin));
+}
+
+static void print_text(FILE *stream, const unsigned char *p) {
+    fputc('"', stream);
+    for (; *p; ++p) {
+        switch (*p) {
+            case '"': fputs("\\\"", stream); break;
+            case '\\': fputs("\\\\", stream); break;
+            case '\n': fputs("\\n", stream); break;
+            case '\r': fputs("\\r", stream); break;
+            case '\t': fputs("\\t", stream); break;
+            default: fputc(*p, stream);
+        }
+    }
+    fputc('"', stream);
+}
+
+static void print_value(FILE *stream, Value v, int type) {
+    const Type *t = &types[type];
+    Object *obj = v.obj;
+    switch (t->kind) {
+        case K_BOOL: fputs(v.n ? "true" : "false", stream); break;
+        case K_RANGE: case K_INT: fprintf(stream, "%" PRId64, v.n); break;
+        case K_STR: print_text(stream, obj->data); break;
+        case K_RES: case K_OPT:
+            if (t->kind == K_OPT && v.n) {
+                fputs("{\"none\":true}", stream);
+                break;
+            }
+            fputs(t->kind == K_OPT ? "{\"some\":" : v.n ? "{\"err\":" : "{\"ok\":", stream);
+            print_value(stream, obj->items[0], v.n ? t->b : t->a);
+            fputc('}', stream);
+            break;
+        default:
+            fputc(t->kind == K_RECORD ? '{' : '[', stream);
+            for (size_t i = 0; i < obj->len; ++i) {
+                if (i) fputc(',', stream);
+                int child = t->kind == K_PAIR && i ? t->b : t->a;
+                if (t->kind == K_RECORD) {
+                    fprintf(stream, "\"%s\":", t->names[i]);
+                    child = t->fields[i];
+                }
+                print_value(stream, obj->items[i], child);
+            }
+            fputc(t->kind == K_RECORD ? '}' : ']', stream);
+    }
+}
+
+static int report(Outcome result) {
+    fprintf(stderr, "%s\n", result.diagnostic);
+    return strcmp(result.code, "E_RESOURCE") ? 3 : 70;
+}
+
+#if P_TEST
+static void print_outcome(Outcome result, int type) {
+    if (result.code) {
+        fprintf(stderr, "{\"error\":\"%s\"}", result.code);
+    } else {
+        fputs("{\"value\":", stderr);
+        print_value(stderr, result.value, type);
+        fputc('}', stderr);
+    }
+}
+
+static bool matches(Outcome got, Outcome expected, int type, const char *prefix) {
+    if (expected.code ? got.code && !strcmp(got.code, expected.code)
+                      : !got.code && equal(got.value, expected.value)) return true;
+    fputs(prefix, stderr);
+    fputs(",\"exp\":", stderr);
+    print_outcome(expected, type);
+    fputs(",\"got\":", stderr);
+    print_outcome(got, type);
+    fputs("}\n", stderr);
+    return false;
+}
+#else
+static int input_failure(size_t bad) {
+    fputs("{\"v\":1,\"phase\":\"input\",\"code\":\"E_INPUT\",\"file\":\"\","
+          "\"line\":0,\"col\":0,\"start\":0,\"end\":0", stderr);
+    if (bad != SIZE_MAX) fprintf(stderr, ",\"path\":\"/%zu\"", bad);
+    fputs("}\n", stderr);
+    return 3;
+}
+#endif

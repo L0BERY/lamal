@@ -1,4 +1,4 @@
-"""Operator roles shared by parsing, scalar typing and IR verification."""
+"""Operator roles shared by parsing, type checking and IR verification."""
 UNARY = set("not wide first second some len to_vec sum sort".split())
 BINARY = set("+ - * div mod min max < <= > >= == != and or pair at push concat zip".split())
 ARITHMETIC = {"+", "-", "*", "div", "mod", "min", "max"}
@@ -22,3 +22,10 @@ FORMS = {
     "map": "fe", "filter": "fe", "find": "fe", "fold": "fee", "repeat": "fee",
 }
 MIN_INT, MAX_INT = -(2**31), 2**31 - 1
+HIGHER = {"map", "filter", "fold", "find", "repeat"}
+SEQUENCES = {"array", "vec"}
+
+
+def valid_string(value):
+    return (isinstance(value, str) and len(value) <= MAX_INT and
+            all((ord(c) >= 32 or c in "\n\r\t") and not 0xd800 <= ord(c) <= 0xdfff for c in value))

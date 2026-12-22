@@ -18,14 +18,19 @@ for package in ("lark", "jsonschema"):
 PY
 ./bin/p --version
 python3 -m unittest discover -s experiment -v
-python3 tools/check_spec.py --core --compiler ./bin/p --release 0.2
+python3 tools/check_spec.py --core --compiler ./bin/p --release 0.3
 python3 -m unittest discover -s tests -v
+python3 tools/check_memory.py
 ./bin/p build examples/core/clamp.p --entry clamp -O2 -o "$work/clamp"
 answer=$(printf '[17,0,9]\n' | env -i "$work/clamp")
 test "$answer" = 9
 printf 'Native smoke test passed. clamp(17,0,9) = %s\n' "$answer"
 ./bin/p build examples/modules/main.p -O2 -o "$work/modules"
 test "$(printf '[8]\n' | env -i "$work/modules")" = 16
+./bin/p build examples/v1/order.p -O2 -o "$work/order"
+order=$(printf '%s\n' '[[{"price":9,"count":3},{"price":5,"count":1}],50]' | env -i "$work/order")
+test "$order" = 18
+printf 'Native smoke test passed. order = %s\n' "$order"
 ./bin/p fill examples/editor/choose.p --hole 0 <<< '> x y' > "$work/filled.p"
 ./bin/p test "$work/filled.p"
 python3 bench/prefix.py

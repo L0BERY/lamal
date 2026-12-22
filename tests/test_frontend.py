@@ -111,7 +111,7 @@ class FrontEnd(unittest.TestCase):
             ("return if false true 1", "E_TYPE"), ("return 0 out result", "E_TYPE"),
             ("return 0 test 1 fails E_IN", "E_ARITY"), ("return 0 test false", "E_TYPE"),
             ("let int a 3 return a out == a result", "E_SCOPE"),
-            ("return (unknown)", "E_UNKNOWN"), ("return len [vec int]", "E_UNSUPPORTED"),
+            ("return (unknown)", "E_UNKNOWN"), ("return len 0", "E_TYPE"),
         ]:
             with self.subTest(body=body):
                 self.error("fn int f " + body, code)
@@ -124,7 +124,7 @@ class FrontEnd(unittest.TestCase):
                     self.error(source, case["error"])
                     continue
                 tree(source)
-                if case["since"] > "0.2":
+                if case["since"] > "0.3":
                     continue
                 path = Path("fixture.p")
                 if case["phase"] != "run":

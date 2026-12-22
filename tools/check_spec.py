@@ -168,7 +168,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--core", action="store_true", help="Compile compatible examples with probe.py")
     cli.add_argument("--compiler", type=Path, help="Run fixtures for the selected release")
-    cli.add_argument("--release", choices=("0.1", "0.2", "0.3", "0.4", "1.0"), default="0.2")
+    cli.add_argument("--release", choices=("0.1", "0.2", "0.3", "0.4", "1.0"), default="0.3")
     args = cli.parse_args()
     cases = json.loads((SPEC / "cases.json").read_text(encoding="utf-8"))
     check_cases(cases)

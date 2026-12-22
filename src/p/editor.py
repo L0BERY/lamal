@@ -7,6 +7,7 @@ from .diagnostics import Diagnostic
 from .modules import Project, Session
 from .parser import Parser
 from .source import SourceFile
+from .types import spelling
 
 
 def batch(raw):
@@ -83,7 +84,8 @@ def contexts(project):
     for module in (*root.uses, root.name):
         for sig in project.units[module].exports.values():
             key = sig.name if module == root.name else f"{module}.{sig.name}"
-            calls[key] = [[kind for _, kind in sig.args], sig.ret]
+            calls[key] = [[spelling(kind, root.name) for _, kind in sig.args],
+                          spelling(sig.ret, root.name)]
     sections = []
     for fn in root.tree.declarations:
         if fn.tag != "fn":
@@ -97,5 +99,5 @@ def contexts(project):
         while cursor + 1 < len(sections) and sections[cursor + 1][0].span.start < hole.span.start:
             cursor += 1
         section, sig = sections[cursor]
-        yield {"diagnostic": hole.info, "function": sig.public(), "section": section.tag,
+        yield {"diagnostic": hole.info, "function": sig.public(root.name), "section": section.tag,
                "expression": contract(section.children[-1]), "calls": calls}

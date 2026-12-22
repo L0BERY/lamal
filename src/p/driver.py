@@ -26,7 +26,7 @@ class CLI(argparse.ArgumentParser):
 
 
 def arguments(argv):
-    cli = CLI(prog="p", description="Native .p scalar compiler", allow_abbrev=False)
+    cli = CLI(prog="p", description="Native .p compiler", allow_abbrev=False)
     cli.add_argument("--version", action="version", version=f"p {__version__}")
     commands = cli.add_subparsers(dest="command", required=True)
     for name in ("check", "fmt", "build", "run", "test", "interface", "holes", "fill"):

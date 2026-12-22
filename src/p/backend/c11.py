@@ -1,113 +1,111 @@
-"""Emit C11 labels and managed call frames for a verified graph of scalar functions."""
+"""Emit standalone C11 for a verified graph with an explicit bounded call stack."""
+import json
+
+from .instructions import call, instruction, string, var
 from ..diagnostics import Diagnostic, ROOT
 from ..ir import Branch, Function, Jump, Return
 from ..ir.verify import verify, require
-from ..types import CALL_LIMIT
+from ..types import CALL_LIMIT, Compound, tag
 
 
-def string(text):
-    # Octal escapes have a fixed maximum length and cannot form C trigraphs.
-    return '"' + "".join(chr(b) if 32 <= b < 127 and b not in (34, 63, 92)
-                         else f"\\{b:03o}" for b in text.encode("utf-8")) + '"'
-
-
-def var(value):
-    return f"frame->v[{value.id}]"
-
-
-def failure(ins, code, name):
-    origin = string(Diagnostic(code, ins.span).json())
-    nested = string(Diagnostic(code, ins.span, fn=name).json())
-    return f'return (Outcome){{0, "{code}", frame == stack ? {origin} : {nested}}};'
-
-
-def instruction(ins, name):
-    op = ins.op
-    args = list(map(var, ins.args))
-    if ins.result is None:
-        yield f"if (!{args[0]}) " + failure(ins, ins.failures[0], name)
-        return
-    dst = var(ins.result)
-    if op == "const":
-        rhs = f"({int(ins.literal)}LL)"
-    elif op == "not":
-        rhs = "!" + args[0]
-    else:
-        x, y = args
-        if "E_DIV_ZERO" in ins.failures:
-            yield f"if ({y} == 0) " + failure(ins, "E_DIV_ZERO", name)
-        if op in ("min", "max"):
-            cmp = "<" if op == "min" else ">"
-            rhs = f"{x} {cmp} {y} ? {x} : {y}"
-        else:
-            operator = {"div": "/", "mod": "%"}.get(op, op)
-            rhs = f"{x} {operator} {y}"
-    yield f"{dst} = {rhs};"
-    if "E_OVERFLOW" in ins.failures:
-        yield f"if ({dst} < INT32_MIN || {dst} > INT32_MAX) " + failure(ins, "E_OVERFLOW", name)
-
-
-def kernel(functions, ids):
-    # Each frame keeps its caller's live SSA values through the postcondition.
-    # No generated function name or label contains user-controlled text.
+def layout(functions):
+    types = {"str": 0}
     width = 1
-    has_calls = False
+
+    def add(kind):
+        pending = [kind]
+        while pending:
+            item = pending.pop()
+            if item not in types:
+                types[item] = len(types)
+                if isinstance(item, Compound):
+                    pending.extend(reversed(item.items))
+
     for fn in functions.values():
+        add(fn.output)
         for block in fn.blocks:
-            for param in block.params:
-                width = max(width, param.id + 1)
-            for ins in block.instructions:
-                has_calls |= ins.op == "call"
-                if ins.result:
-                    width = max(width, ins.result.id + 1)
-    yield "#include <stdlib.h>"
-    yield f"enum {{ DEPTH = {CALL_LIMIT if has_calls else 1} }};"
-    yield f"typedef struct {{ size_t resume; int64_t v[{width}]; }} Frame;"
-    yield "static Outcome dispatch(Frame *stack, size_t entry, const int64_t *args) {"
+            for v in (*block.params, *(i.result for i in block.instructions if i.result)):
+                width = max(width, v.id + 1)
+                add(v.kind)
+    return types, width
+
+
+def descriptors(types):
+    yield f'enum {{ P_STRING = {types["str"]} }};'
+    yield "static const Type types[] = {"
+    for t in types:
+        fields = [f".kind=K_{tag(t).upper()}"]
+        if tag(t) == "record":
+            keys = ", ".join(map(string, t.fields))
+            ids = ", ".join(str(types[k]) for k in t.items)
+            fields.extend([f".count={len(t.items)}", f".names=(const char *const[]){{{keys}}}",
+                           f".fields=(const int[]){{{ids}}}"])
+        elif tag(t) == "range":
+            fields.extend([f".lo={t.numbers[0]}LL", f".hi={t.numbers[1]}LL"])
+        elif isinstance(t, Compound):
+            fields.extend(f".{key}={types[k]}" for key, k in zip("ab", t.items))
+            if t.tag == "array":
+                fields.append(f".count={t.numbers[0]}")
+        yield "    {" + ", ".join(fields) + "},"
+    yield "};"
+
+
+def kernel(functions, ids, types, width):
+    # Frames own each initialized SSA slot until return or a failure exit.
+    sites = sum(ins.callee is not None for fn in functions.values()
+                for block in fn.blocks for ins in block.instructions)
+    yield f"enum {{ DEPTH = {CALL_LIMIT if sites else 1}, WIDTH = {width} }};"
+    yield "typedef struct { size_t resume, index; Value v[WIDTH]; } Frame;"
+    yield "static void clear_frame(Frame *f) {"
+    yield "    for (size_t i = 0; i < WIDTH; ++i) move_to(&f->v[i], scalar(0));"
+    yield "}"
+    yield "static Outcome unwind(Frame *stack, Frame *f, const char *code, const char *message) {"
+    yield "    for (;;) { clear_frame(f); if (f == stack) break; --f; }"
+    yield "    return (Outcome){scalar(0), code, message};"
+    yield "}"
+    resource = string(Diagnostic("E_RESOURCE").json())
+    yield f"static const char *resource_error = {resource};"
+    yield "static Outcome dispatch(Frame *stack, size_t entry, const Value *args) {"
     yield "    Frame *frame = stack;"
-    yield "    int64_t result;"
+    yield "    Value result;"
     yield "    (void)args;"
     yield "    switch (entry) {"
     for name, fn in functions.items():
         yield f"    case {ids[name]}:"
         for i, p in enumerate(fn.blocks[0].params):
-            yield f"        {var(p)} = args[{i}];"
+            yield f"        {var(p)} = retain(args[{i}]);"
         yield f"        goto f{ids[name]}_b0;"
     yield "    default: abort();"
     yield "    }"
 
-    sites = 0
+    site = 0
     for name, fn in functions.items():
         prefix = f"f{ids[name]}_b"
         for index, block in enumerate(fn.blocks):
             yield f"{prefix}{index}:"
             for ins in block.instructions:
-                if ins.op == "call":
-                    # The IR has already sequenced every argument before this check.
-                    yield "    if (frame == stack + DEPTH - 1) " + failure(ins, "E_CALL_DEPTH", name)
-                    callee = functions[ins.callee]
-                    for param, arg in zip(callee.blocks[0].params, ins.args, strict=True):
-                        yield f"    frame[1].v[{param.id}] = {var(arg)};"
-                    yield f"    frame->resume = {sites};"
-                    yield "    ++frame;"
-                    yield f"    goto f{ids[ins.callee]}_b0;"
-                    yield f"resume{sites}:"
-                    yield f"    {var(ins.result)} = result;"
-                    sites += 1
+                if ins.callee:
+                    params = functions[ins.callee].blocks[0].params
+                    lines = call(ins, name, types, site, ids[ins.callee], params)
+                    site += 1
                 else:
-                    for line in instruction(ins, name):
-                        yield "    " + line
+                    lines = instruction(ins, name, types)
+                for line in lines:
+                    yield "    " + line
             match block.end:
                 case Return(value):
-                    yield f"    result = {var(value)};"
+                    yield f"    result = retain({var(value)});"
                     yield "    goto finish;"
                 case Branch(cond, yes, no):
-                    yield f"    if ({var(cond)}) goto {prefix}{yes}; else goto {prefix}{no};"
+                    yield f"    if ({var(cond)}.n) goto {prefix}{yes}; else goto {prefix}{no};"
                 case Jump(target, args):
                     for param, arg in zip(fn.blocks[target].params, args, strict=True):
-                        yield f"    {var(param)} = {var(arg)};"
+                        yield f"    {var(param)} = retain({var(arg)});"
                     yield f"    goto {prefix}{target};"
+    yield "resource:"
+    yield '    return unwind(stack, frame, "E_RESOURCE", resource_error);'
     yield "finish:"
+    yield "    clear_frame(frame);"
     yield "    if (frame == stack) return (Outcome){result, NULL, NULL};"
     yield "    --frame;"
     yield "    switch (frame->resume) {"
@@ -116,52 +114,81 @@ def kernel(functions, ids):
     yield "    default: abort();"
     yield "    }"
     yield "}"
-    yield "static Outcome compute(size_t entry, const int64_t *args) {"
+    yield "static Outcome compute(size_t entry, const Value *args) {"
     yield "    Frame *stack = calloc(DEPTH, sizeof(Frame));"
-    resource = string(Diagnostic("E_RESOURCE").json())
-    yield f'    if (!stack) return (Outcome){{0, "E_RESOURCE", {resource}}};'
+    yield '    if (!stack) return (Outcome){scalar(0), "E_RESOURCE", resource_error};'
     yield "    Outcome answer = dispatch(stack, entry, args);"
     yield "    free(stack);"
     yield "    return answer;"
     yield "}"
 
 
-def main(fn, entry):
-    sig = "".join(t[0] for t in fn.inputs)
+def signature(fn, types):
+    ids = ", ".join(str(types[t]) for t in fn.inputs)
+    return f"{len(fn.inputs)}, (const int[]){{{ids or '0'}}}"
+
+
+def main(fn, entry, types):
     yield "int main(void) {"
-    yield f"    int64_t args[{max(1, len(sig))}] = {{0}};"
-    yield "    size_t bad = SIZE_MAX;"
-    yield f'    if (!read_args(args, "{sig}", &bad)) return input_failure(bad);'
-    yield f"    Outcome answer = compute({entry}, args);"
-    yield r'    if (answer.code) { fprintf(stderr, "%s\n", answer.diagnostic);'
-    yield r'        return strcmp(answer.code, "E_RESOURCE") ? 3 : 70; }'
-    yield f'    print_value(stdout, answer.value, {int(fn.output == "bool")});'
+    yield f"    Value args[{max(1, len(fn.inputs))}] = {{0}};"
+    yield "    Reader r = reader(NULL);"
+    yield f"    bool valid = read_args(&r, args, {signature(fn, types)});"
+    yield "    Outcome answer = {0};"
+    yield f"    if (valid) answer = compute({entry}, args);"
+    yield f"    for (size_t i = 0; i < {len(fn.inputs)}; ++i) release(args[i]);"
+    yield r'    if (r.oom) { fprintf(stderr, "%s\n", resource_error); return 70; }'
+    yield "    if (!valid) return input_failure(r.bad);"
+    yield "    if (answer.code) return report(answer);"
+    yield f"    print_value(stdout, answer.value, {types[fn.output]});"
+    yield "    release(answer.value);"
     yield r"    putchar('\n');"
     yield "    return 0;"
     yield "}"
 
 
-def test_main(functions, ids, tests):
+def literal(value):
+    return string(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+def test_main(functions, ids, types, tests):
+    width = max([1] + [len(f.inputs) for f in functions.values()])
+    yield "static int check_test(size_t index, size_t entry, size_t count, const int *signature,"
+    yield "                      int type, const char *input, const char *value,"
+    yield "                      const char *error, const char *prefix) {"
+    yield f"    Value args[{width}] = {{0}};"
+    yield "    Outcome expected = {scalar(0), error, NULL}, got = {0};"
+    yield "    Reader r = reader(input);"
+    yield "    bool valid = read_args(&r, args, count, signature);"
+    yield "    if (valid && value) {"
+    yield "        r = reader(value);"
+    yield "        valid = read_value(&r, type, &expected.value) && r.c == EOF;"
+    yield "    }"
+    yield "    if (valid) got = compute(entry, args);"
+    yield "    for (size_t i = 0; i < count; ++i) release(args[i]);"
+    yield "    int status = 0;"
+    yield r'    if (!valid) { fprintf(stderr, "%s\n", resource_error); status = 70; }'
+    yield '    else if (got.code && !strcmp(got.code, "E_RESOURCE")) status = report(got);'
+    yield "    else if (!matches(got, expected, type, prefix)) {"
+    yield r'        printf("{\"passed\":%zu,\"failed\":1}\n", index);'
+    yield "        status = 2;"
+    yield "    }"
+    yield "    release(got.value);"
+    yield "    release(expected.value);"
+    yield "    return status;"
+    yield "}"
     yield "int main(void) {"
-    yield "    Outcome got;"
+    yield "    int status = 0;"
     for i, (name, test) in enumerate(tests):
-        boolean = int(functions[name].output == "bool")
-        args = ", ".join(f"{int(a)}LL" for a in test.args) or "0"
-        expected = test.expected
-        if isinstance(expected, str):
-            literal = f'0, "{expected}", NULL'
-        else:
-            literal = f"{int(expected)}LL, NULL, NULL"
+        fn = functions[name]
+        output = types[fn.output]
+        expected = ("NULL, " + string(test.expected) if test.failure
+                    else literal(test.expected) + ", NULL")
         prefix = string(Diagnostic("E_TEST", test.span, fn=name).json()[:-1])
-        yield f"    got = compute({ids[name]}, (int64_t[]){{{args}}});"
-        yield r'    if (got.code && !strcmp(got.code, "E_RESOURCE")) {'
-        yield r'        fprintf(stderr, "%s\n", got.diagnostic); return 70; }'
-        yield f"    if (!matches(got, (Outcome){{{literal}}}, {boolean}, {prefix})) {{"
-        yield f'        puts("{{\\"passed\\":{i},\\"failed\\":1}}");'
-        yield "        return 2;"
-        yield "    }"
+        yield f"    status = check_test({i}, {ids[name]}, {signature(fn, types)}, {output},"
+        yield f"                        {literal(test.args)}, {expected}, {prefix});"
+        yield "    if (status) return status;"
     yield f'    puts("{{\\"passed\\":{len(tests)},\\"failed\\":0}}");'
-    yield "    return 0;"
+    yield "    return status;"
     yield "}"
 
 
@@ -171,11 +198,14 @@ def emit_graph(functions, entry=None, tests=None):
         require(fn.name == name, "inconsistent link name")
         verify(fn, signatures)
     ids = {name: i for i, name in enumerate(functions)}
-    runtime = (ROOT / "runtime/scalar.h").read_text(encoding="utf-8")
-    wrapper = (main(functions[entry], ids[entry]) if tests is None
-               else test_main(functions, ids, tests))
-    return "\n".join([f"#define P_TEST {int(tests is not None)}", runtime,
-                      *kernel(functions, ids), *wrapper, ""])
+    types, width = layout(functions)
+    runtime = ROOT / "runtime"
+    wrapper = (main(functions[entry], ids[entry], types) if tests is None
+               else test_main(functions, ids, types, tests))
+    return "\n".join([f"#define P_TEST {int(tests is not None)}",
+                      (runtime / "values.h").read_text(encoding="utf-8"),
+                      *descriptors(types), (runtime / "json.h").read_text(encoding="utf-8"),
+                      *kernel(functions, ids, types, width), *wrapper, ""])
 
 
 def emit(fn: Function, tests=None):

@@ -1,4 +1,4 @@
-name: Compiler 0.2
+name: Compiler 0.3
 on: [push, pull_request]
 permissions:
   contents: read

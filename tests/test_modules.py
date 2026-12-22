@@ -27,7 +27,7 @@ def cli(*args, data=b"", status=0):
     return proc
 
 
-class Graph(unittest.TestCase):
+class ProjectTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="граф .p ")
         self.addCleanup(temp.cleanup)
@@ -71,9 +71,12 @@ class Graph(unittest.TestCase):
                         result = execute(root, args, project.functions)
                         self.assertEqual(json.dumps(result), json.dumps(expected))
                         self.assertEqual(run.returncode, 0, run.stderr)
-                        self.assertEqual(run.stdout, json.dumps(result) + "\n")
+                        self.assertEqual(run.stdout, json.dumps(result, ensure_ascii=False,
+                                                                separators=(",", ":")) + "\n")
         return project
 
+
+class Graph(ProjectTest):
     def test_examples(self):
         path = ROOT / "examples/modules/main.p"
         project = self.compare(path, "main", [([0], 0), ([5], 5), ([14], 28), ([-1], "E_IN")])

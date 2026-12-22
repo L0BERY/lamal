@@ -1,20 +1,80 @@
-"""Checked scalar trees. Symbol identity is independent of source spelling."""
+"""Types and checked trees. Record identities include the defining module."""
+from __future__ import annotations
 from dataclasses import dataclass
 from .source import Span
 
 CALL_LIMIT = 1024
 
 
+@dataclass(frozen=True, eq=False)
+class Compound:
+    tag: str
+    items: tuple[Kind, ...] = ()
+    numbers: tuple[int, ...] = ()
+    name: str = ""
+    fields: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        # Cache the structural hash once per node of the type DAG. A record
+        # can refer to the same nested record in several different fields.
+        key = self.tag, self.items, self.numbers, self.name, self.fields
+        object.__setattr__(self, "_hash", hash(key))
+
+    def __hash__(self):
+        return self._hash
+
+    def __eq__(self, other):
+        if self is other:
+            return True
+        if not isinstance(other, Compound) or self._hash != other._hash:
+            return False
+        pending, seen = [(self, other)], set()
+        while pending:
+            a, b = pending.pop()
+            if a is b or (id(a), id(b)) in seen:
+                continue
+            if isinstance(a, str) or isinstance(b, str):
+                if a != b:
+                    return False
+                continue
+            if (a.tag != b.tag or a.name != b.name or a.numbers != b.numbers
+                    or a.fields != b.fields or len(a.items) != len(b.items)):
+                return False
+            seen.add((id(a), id(b)))
+            pending.extend(zip(a.items, b.items))
+        return True
+
+    def __str__(self):
+        return spelling(self)
+
+
+Kind = str | Compound
+
+
+def tag(kind):
+    return kind.tag if isinstance(kind, Compound) else kind
+
+
+def spelling(kind, module=""):
+    if not isinstance(kind, Compound):
+        return kind
+    if kind.tag == "record":
+        return kind.name.removeprefix(module + ".") if module else kind.name
+    return " ".join([kind.tag, *map(str, kind.numbers),
+                     *(spelling(t, module) for t in kind.items)])
+
+
 @dataclass(frozen=True)
 class Signature:
     name: str
-    args: tuple[tuple[str, str], ...]
-    ret: str
+    args: tuple[tuple[str, Kind], ...]
+    ret: Kind
     pre: str | None
     post: str | None
 
-    def public(self):
-        return {"name": self.name, "args": self.args, "ret": self.ret,
+    def public(self, module=""):
+        return {"name": self.name, "args": [(n, spelling(t, module)) for n, t in self.args],
+                "ret": spelling(self.ret, module),
                 "in": self.pre, "out": self.post}
 
 
@@ -22,16 +82,16 @@ class Signature:
 class Symbol:
     uid: int
     name: str
-    kind: str
+    kind: Kind
 
 
 @dataclass(frozen=True)
 class Expr:
     op: str
-    kind: str
+    kind: Kind
     span: Span
     args: tuple["Expr", ...] = ()
-    value: int | bool | Symbol | str | None = None
+    value: int | bool | Symbol | str | tuple[Symbol, ...] | None = None
     # Present only in the editor, for a result of unresolved type.
     variable: int | None = None
 
@@ -47,8 +107,9 @@ class Step:
 @dataclass(frozen=True)
 class Example:
     span: Span
-    args: tuple[int | bool, ...]
-    expected: int | bool | str  # str denotes an expected runtime failure
+    args: tuple[object, ...]
+    expected: object
+    failure: bool = False
 
 
 @dataclass(frozen=True)

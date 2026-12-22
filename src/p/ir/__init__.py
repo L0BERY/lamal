@@ -1,13 +1,15 @@
-"""Acyclic SSA for one scalar function, with explicit failure exits."""
+"""Acyclic SSA for one function, with explicit failure exits."""
 from dataclasses import dataclass, field
+import json
 
 from ..source import Span
+from ..types import Kind
 
 
 @dataclass(frozen=True)
 class Value:
     id: int
-    kind: str
+    kind: Kind
 
     def __str__(self):
         return f"%{self.id}"
@@ -20,7 +22,7 @@ class Instruction:
     result: Value | None
     span: Span
     failures: tuple[str, ...] = ()
-    literal: int | bool | None = None
+    literal: int | bool | str | None = None
     callee: str | None = None
 
 
@@ -52,8 +54,8 @@ class Block:
 @dataclass
 class Function:
     name: str
-    inputs: tuple[str, ...]
-    output: str
+    inputs: tuple[Kind, ...]
+    output: Kind
     blocks: list[Block]
 
     @property
@@ -66,6 +68,10 @@ EXITS = {
     "+": ("E_OVERFLOW",), "-": ("E_OVERFLOW",), "*": ("E_OVERFLOW",),
     "div": ("E_DIV_ZERO", "E_OVERFLOW"), "mod": ("E_DIV_ZERO",),
     "in": ("E_IN",), "assert": ("E_ASSERT",), "out": ("E_OUT",),
+    "push": ("E_SIZE",), "concat": ("E_SIZE",), "sum": ("E_OVERFLOW",),
+    "map": ("E_CALL_DEPTH",), "filter": ("E_CALL_DEPTH",),
+    "fold": ("E_CALL_DEPTH",), "find": ("E_CALL_DEPTH",),
+    "repeat": ("E_COUNT", "E_CALL_DEPTH"),
 }
 
 
@@ -76,8 +82,10 @@ def dump(fn: Function):
         lines.append(f"b{i}({params}):")
         for ins in block.instructions:
             prefix = f"{ins.result}:{ins.result.kind} = " if ins.result else ""
-            args = " ".join(map(str, ins.args)) if ins.op != "const" else str(ins.literal).lower()
-            if ins.op == "call":
+            args = " ".join(map(str, ins.args))
+            if ins.literal is not None:
+                args = f"{json.dumps(ins.literal, ensure_ascii=False)} {args}".rstrip()
+            if ins.callee:
                 args = f"{ins.callee} {args}".rstrip()
             exits = " on_error " + "|".join(ins.failures) if ins.failures else ""
             lines.append(f"  {prefix}{ins.op} {args}{exits} @{ins.span.start}:{ins.span.end}")

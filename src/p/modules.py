@@ -3,11 +3,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .check import bodies, signatures
+from .declarations import Records
 from .diagnostics import Diagnostic
 from .parser import parse
 from .source import SourceFile
 from .syntax import Module, Node
-from .types import Program, Signature
+from .types import Program, Signature, spelling
 
 
 @dataclass
@@ -17,14 +18,19 @@ class Unit:
     tree: Module
     uses: dict[str, Node]
     exports: dict[str, Signature] | None = None
+    records: Records | None = None
+    imported_types: tuple = ()
 
     @property
     def name(self):
         return self.path.stem
 
     def interface(self):
-        return dict(v=1, module=self.name, uses=list(self.uses), records=[],
-                    functions=[sig.public() for sig in self.exports.values()])
+        records = [{"name": spelling(r, self.name),
+                    "fields": [(n, spelling(t, self.name)) for n, t in zip(r.fields, r.items)]}
+                   for r in self.records.exported()]
+        return dict(v=1, module=self.name, uses=list(self.uses), records=records,
+                    functions=[sig.public(self.name) for sig in self.exports.values()])
 
 
 @dataclass
@@ -103,21 +109,25 @@ class Session:
                 raise Diagnostic("E_PATCH")
             units = {**snapshot.units, root.name: root}
         for unit in units.values():
-            if unit.exports is None:
-                unit.exports = signatures(unit.tree)
+            imported = {dep: units[dep].records for dep in unit.uses}
+            shape = tuple((dep, records.exported()) for dep, records in imported.items())
+            if unit.exports is None or shape != unit.imported_types:
+                records = Records(unit.name, unit.tree, imported)
+                unit.exports = signatures(unit.tree, records)
+                unit.records, unit.imported_types = records, shape
 
         functions = {}
         incomplete = []
         root_holes = ()
         for name, unit in units.items():
             visible = {key: units[key].exports for key in (*unit.uses, name)}
-            key = tuple((dep, tuple(visible[dep].values())) for dep in unit.uses)
+            key = unit.imported_types, tuple((dep, tuple(visible[dep].values())) for dep in unit.uses)
             cached = self._checked.get(unit.path)
             if cached and cached[0] is unit and cached[1] == key:
                 typed, holes = cached[2]
                 self.hits += 1
             else:
-                typed, holes = bodies(name, unit.tree, visible)
+                typed, holes = bodies(name, unit.tree, visible, unit.records)
                 self._checked[unit.path] = (unit, key, (typed, holes))
             functions.update((f.qualified, f) for f in typed)
             if unit is root and partial:

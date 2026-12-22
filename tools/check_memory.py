@@ -1,0 +1,146 @@
+"""Exercise native ownership on successful calls, failed tests and partial allocations."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from p.backend.c11 import emit_graph, layout
+from p.ir.lower import lower_project
+from p.modules import Session
+
+SOURCE = """
+type Row str label vec int data
+fn str suffix str x return concat x "!"
+fn str transform Row r
+in != field label r "in"
+let vec int xs sort field data r
+assert != field label r "assert"
+let int total sum xs
+let int q div 1 len xs
+let str s repeat suffix total field label r
+return if == s "depth" (transform r) s
+out != result "out"
+
+fn bool keep str s return != s ""
+fn vec str main vec Row rows
+let vec str names filter keep map transform rows
+let opt array 2 str fixed fix 2 names
+let vec str copy match fixed some array 2 str a to_vec a none names
+let opt str first_name find keep copy
+let vec pair str str pairs zip names copy
+assert == len pairs len names
+return push copy match first_name some str s s none "empty"
+test [vec Row (Row "A" [vec int 1])] [vec str "A!" "A!"]
+test [vec Row] [vec str "wrong"]
+test [vec Row] [vec str "unreachable"]
+"""
+
+# Only instrument allocations made explicitly by the emitted code. Fail exactly
+# one request, then let all subsequent cleanup and diagnostic code run normally.
+FAULTS = r"""
+#include <stdlib.h>
+static int fail_now(void) {
+    static long count;
+    const char *target = getenv("P_FAIL_AT");
+    return target && ++count == atol(target);
+}
+#define malloc(n) (fail_now() ? NULL : malloc(n))
+#define calloc(n,s) (fail_now() ? NULL : calloc(n,s))
+#define realloc(p,n) (fail_now() ? NULL : realloc(p,n))
+"""
+
+# A length-only sentinel tests the guard before allocating/touching two billion
+# elements. No actual user input or native memory limit has to be changed.
+SIZE_CHECK = r"""
+#undef main
+int main(void) {
+    Value xs = object(VECTOR_TYPE);
+    if (!xs.obj) return 1;
+    xs.obj->len = INT32_MAX;
+    Outcome result = compute(0, &xs);
+    release(xs);
+    release(result.value);
+    return !result.code || strcmp(result.code, "E_SIZE");
+}
+"""
+
+
+def compile_native(exe, code):
+    subprocess.run(["gcc", "-std=c11", "-pedantic-errors", "-g", "-O1", "-fno-omit-frame-pointer",
+                    "-fsanitize=address,undefined", "-no-pie", "-x", "c", "-", "-o", exe],
+                   input=code.encode(), check=True, timeout=60)
+
+
+def run(exe, data=b"", fail_at=0):
+    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=1:halt_on_error=1",
+               UBSAN_OPTIONS="halt_on_error=1", P_FAIL_AT=str(fail_at))
+    proc = subprocess.run([exe], input=data, capture_output=True, timeout=15, env=env)
+    if proc.returncode not in (0, 2, 3, 70) or (not proc.returncode and proc.stderr):
+        raise AssertionError((proc.returncode, fail_at, proc.stderr))
+    if proc.returncode in (3, 70) and proc.stdout:
+        raise AssertionError(proc.stdout)
+    code = json.loads(proc.stderr)["code"] if proc.returncode else None
+    return proc.returncode, code, proc.stdout
+
+
+def require(result, status, code, expected=None):
+    if result[:2] != (status, code) or (expected is not None and json.loads(result[2]) != expected):
+        raise AssertionError((result, status, code, expected))
+
+
+def allocation_failures(exe, data, expected):
+    for i in range(1, 1000):
+        result = run(exe, data, i)
+        if result[0] != 70:
+            require(result, *expected)
+            return i - 1
+        require(result, 70, "E_RESOURCE")
+    raise AssertionError("allocation sweep did not finish")
+
+
+def check(work):
+    path = work / "memory.p"
+    exe = work / "native"
+    session = Session()
+    project = session.analyze(path, raw=SOURCE.encode())
+    graph = lower_project(project)
+    compile_native(exe, FAULTS + emit_graph(graph, "memory.main"))
+    first = {"label": "я🙂" * 10, "data": [1, 1, -1, 0, 0]}
+    for label, numbers, error in [
+        ("in", [0], "E_IN"), ("assert", [0], "E_ASSERT"), ("out", [0], "E_OUT"),
+        ("overflow", [1, 2147483647], "E_OVERFLOW"), ("empty", [], "E_DIV_ZERO"),
+        ("count", [-1], "E_COUNT"), ("depth", [0], "E_CALL_DEPTH"),
+    ]:
+        require(run(exe, json.dumps([[first, {"label": label, "data": numbers}]]).encode()), 3, error)
+    for partial in [b'{"data":[1,', b'{"label":"x","label":"y"}', b'{"label":"\\ud83d"',
+                    b'{"label":"x","data":[true]}', b'{"label":"x","data":[1]}]']:
+        data = b"[[" + json.dumps(first).encode() + b"," + partial
+        require(run(exe, data), 3, "E_INPUT")
+    data = json.dumps([[first, {"label": "B", "data": [0]}]]).encode()
+    a = first["label"] + "!"
+    count = allocation_failures(exe, data, (0, None, [a, "B", a]))
+
+    tests = [(name, test) for name, f in project.functions.items() for test in f.tests]
+    compile_native(exe, FAULTS + emit_graph(graph, tests=tests))
+    count += allocation_failures(exe, b"", (2, "E_TEST", {"passed": 1, "failed": 1}))
+
+    for expression in ("push xs 1", "concat xs xs"):
+        src = f"fn vec int main vec int xs return {expression}"
+        graph = lower_project(session.analyze(path, raw=src.encode()))
+        code = emit_graph(graph, "memory.main")
+        types, _ = layout(graph)
+        vector_type = types[graph["memory.main"].inputs[0]]
+        compile_native(exe, f"#define VECTOR_TYPE {vector_type}\n#define main native_main\n" + code + SIZE_CHECK)
+        require(run(exe), 0, None)
+    if not count:
+        raise AssertionError("fault injection was inactive")
+    print(f"ASan/LSan/UBSan passed. All 8 runtime errors, E_INPUT, E_TEST, {count} allocation failures.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as work:
+        check(Path(work))
