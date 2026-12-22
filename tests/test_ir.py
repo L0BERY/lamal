@@ -2,10 +2,10 @@ from dataclasses import replace
 import unittest
 
 from tests.support import ROOT, program
-from p.backend.c11 import emit
-from p.ir import Branch, Jump, Return, Value, dump
-from p.ir.lower import lower
-from p.ir.verify import verify, InvalidIR
+from lamal.backend.c11 import emit
+from lamal.ir import Branch, Jump, Return, Value, dump
+from lamal.ir.lower import lower
+from lamal.ir.verify import verify, InvalidIR
 
 
 class IRTests(unittest.TestCase):
@@ -63,6 +63,6 @@ class IRTests(unittest.TestCase):
 
     def test_snapshots(self):
         for name in ("guarded", "first_error"):
-            source = (ROOT / "examples/scalar" / f"{name}.p").read_bytes()
+            source = (ROOT / "examples/scalar" / f"{name}.la").read_bytes()
             golden = (ROOT / "tests/golden" / f"{name}.ir").read_text()
             self.assertEqual(dump(lower(program(source))), golden)

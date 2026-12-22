@@ -2,7 +2,7 @@
 
 [Language specification](language.md) · [Protocol](protocol.md) · [Test corpus](../spec/cases.json)
 
-**Project status** Steps 0–5 shipped in [0.1.0](release-0.1.md), steps 6–7 in [0.2.0](release-0.2.md), and steps 8–9 in [0.3.0](release-0.3.md). The current patch is [0.3.1](release-0.3.md). Step 10 covers formal contract verification. Run `./tools/ci.sh` from the project root to verify completed work.
+**Project status** Steps 0–5 shipped in [0.1.0](release-0.1.md), steps 6–7 in [0.2.0](release-0.2.md), and steps 8–9 in [0.3.0](release-0.3.md). Steps 10–11 ship in [0.4.0](release-0.4.md). See the [package proposal](libraries.md) for future library work. Run `./tools/ci.sh` from the project root to verify completed work.
 
 ## 1. Architecture
 
@@ -30,17 +30,17 @@ The reference interpreter supports tests and counterexample replay. Normal build
 
 | Component | Responsibility |
 |---|---|
-| `src/p/source.py`, `diagnostics.py` | Immutable source snapshots, byte ranges, line and column conversion, serialization |
-| `src/p/lexer.py`, `parser.py`, `syntax.py` | Tokens, source AST, node IDs and locations |
-| `src/p/format.py` | Canonical formatting with comments and comment-free model input |
-| `src/p/modules.py`, `resolve.py` | Dependency graph, symbol tables, references to declarations |
-| `src/p/types.py`, `check.py`, `constraints.py` | Structural types, nominal records, contracts, typed expressions, hole constraints |
-| `src/p/reference.py` | Independent interpreter with explicit language bounds |
-| `src/p/ir/` | Control-flow graph construction, invariant checking, safe transformations |
-| `src/p/backend/c11.py` | Deterministic C identifiers, function emission, linker invocation |
+| `src/lamal/source.py`, `diagnostics.py` | Immutable source snapshots, byte ranges, line and column conversion, serialization |
+| `src/lamal/lexer.py`, `parser.py`, `syntax.py` | Tokens, source AST, node IDs and locations |
+| `src/lamal/format.py` | Canonical formatting with comments and comment-free model input |
+| `src/lamal/modules.py`, `declarations.py` | Dependency graph, symbol tables, references to declarations |
+| `src/lamal/types.py`, `check.py`, `constraints.py` | Structural types, nominal records, contracts, typed expressions, hole constraints |
+| `src/lamal/reference.py` | Independent interpreter with explicit language bounds |
+| `src/lamal/ir/` | Control-flow graph construction, invariant checking, safe transformations |
+| `src/lamal/backend/c11.py` | Deterministic C identifiers, function emission, linker invocation |
 | `runtime/` | Values, call stack, checked arithmetic, allocation, JSON conversion |
-| `src/p/editor.py`, `verify.py` | Partial AST editing and proof obligations |
-| `src/p/driver.py`, `bin/p` | Commands, exit codes, temporary files, atomic output publication |
+| `src/lamal/editor.py`, `verify.py` | Partial AST editing and proof obligations |
+| `src/lamal/driver.py`, `bin/lamal` | Commands, exit codes, temporary files, atomic output publication |
 | `tests/`, `bench/` | Conformance tests, program generators, diagnostic checks, model experiments |
 
 ### Boundary invariants
@@ -96,7 +96,7 @@ The numbers describe work dependencies. Collect reference tasks for models from 
 1. Introduce `SymbolId` and a scope table. Initially support one function, `int`, and `bool`. Expand parameter groups into positional signatures.
 2. Check initializers before introducing names. Check both `if` branches regardless of the condition, including unreachable code.
 3. Use separate environments for each contract kind. `out` sees parameters and `result`. Reserve a representation for holes and a mode for checking complete files.
-4. Check test arity, constant validity, types, and permitted `fails` codes. Implement `p check` without GCC.
+4. Check test arity, constant validity, types, and permitted `fails` codes. Implement `lamal check` without GCC.
 
 **Done when** `return + x true` is rejected at `true` with `exp=int` and `got=bool`. `if true 1 false` is rejected. Both [core examples](../examples/core) pass static checks.
 
@@ -111,7 +111,7 @@ The numbers describe work dependencies. Collect reference tasks for models from 
 
 #### Example lowering to IR
 
-```p
+```lamal
 fn int guarded int x y
 return if == y 0 0 div x y
 test 9 0 0
@@ -146,9 +146,9 @@ join(value:int)
 **Done when** these commands work and the final invocation prints `9` without requiring Python at runtime.
 
 ```sh
-p check examples/core/clamp.p
-p test examples/core/clamp.p
-p build examples/core/clamp.p --entry clamp -o ./clamp
+lamal check examples/core/clamp.la
+lamal test examples/core/clamp.la
+lamal build examples/core/clamp.la --entry clamp -o ./clamp
 printf '%s\n' '[17,0,9]' | ./clamp
 ```
 
@@ -159,7 +159,7 @@ printf '%s\n' '[17,0,9]' | ./clamp
 3. Implement a managed call stack with continuation addresses, live values, and data for `out`. Avoid dependence on the C stack or Python recursion limit. Use one depth counter for calls, contracts, and collection callbacks.
 4. Export interfaces. Test direct and mutual recursion, forward references, distinct module names, and identical function names in different modules.
 
-**Done when** [factorial](../examples/v1/recursive.p) returns `120` for `5` and `E_OVERFLOW` for `13`. Depth 1024 succeeds and 1025 fails. Import cycles are rejected before body analysis.
+**Done when** [factorial](../examples/v1/recursive.la) returns `120` for `5` and `E_OVERFLOW` for `13`. Depth 1024 succeeds and 1025 fails. Import cycles are rejected before body analysis.
 
 ### Step 7. Incomplete code and local repair
 
@@ -211,11 +211,11 @@ The [original experiment](../experiment/README.md) provides a baseline. With `o2
 
 | Dimension | Comparison |
 |---|---|
-| Language | .p, compact C, annotated and unannotated Python, with identical tasks and valid inputs |
+| Language | lamal, compact C, annotated and unannotated Python, with identical tasks and valid inputs |
 | Task | Function generation, hole filling, repair, result prediction, defect detection |
 | Complexity | Scalars, strings, collections, multiple modules, error handling |
 | Context | Full source or signatures and contracts, with equivalent information for every language |
-| .p features | Measure keyword length, type grouping, collection operations, type hints, and decoding constraints separately |
+| lamal features | Measure keyword length, type grouping, collection operations, type hints, and decoding constraints separately |
 
 Before runs, freeze tasks, model and tokenizer versions, generation settings, and equal repair budgets. Keep independent tests outside editable source. Define identical arithmetic bounds and observable results for C and Python. Save attempts, diagnostics, and outcomes. Do not treat repeated runs of one task as independent tasks when estimating variation.
 
@@ -235,13 +235,13 @@ The primary metric is total input and output tokens across all attempts, includi
 
 ## 4. First 0.1 iteration
 
-The original sequence for `p check` is retained for project history.
+The original sequence for `lamal check` is retained for project history.
 
 1. Add the package scaffold, entry points, source loading, `Span`, and a diagnostic object, with CRLF and Cyrillic tests.
 2. Implement the lexer and compare tokens for `clamp` and `ratio` with the reference grammar.
 3. Parse the header, `in`, `let`, `return`, `out`, and `test` into an AST without emitting C.
 4. Add `int`, `bool`, and operator checking for both examples. Verify the `[26,30)` range for the invalid `true` in the protocol.
-5. Add regression checks for `p check examples/core/clamp.p` and negative cases. Then extend syntax and formatting to the requirements of steps 1–3.
+5. Add regression checks for `lamal check examples/core/clamp.la` and negative cases. Then extend syntax and formatting to the requirements of steps 1–3.
 
 ## 5. After stabilization
 

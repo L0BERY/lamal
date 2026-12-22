@@ -1,27 +1,29 @@
 # Compiler, runtime, and model interface
 
-This is the draft of protocol version 1 for the [.p 1.0 specification](language.md). [Release 0.3](release-0.3.md) supports all commands listed below except `verify`. Composite values are supported in signatures, JSON input and output, contracts, and tests.
+This is the draft of protocol version 1 for the [lamal 1.0 specification](language.md). [Release 0.4](release-0.4.md) supports the commands listed below. Composite values are supported in signatures, JSON input and output, contracts, and tests.
 
 ## 1. Commands
 
-`p` is the executable name used throughout this document. Run `./bin/p` from the project root without a global installation. All commands use the same source analysis and the language version associated with the release. Builds leave source files unchanged.
+`lamal` is the executable name used throughout this document. Run `./bin/lamal` from the project root without a global installation. Source paths must end in `.la`. A different extension produces `E_USAGE`. All commands use the same source analysis and the language version associated with the release. Builds leave source files unchanged.
 
 | Command | Action | stdout on success |
 |---|---|---|
-| `p check FILE` | Check the dependency graph, function bodies, and test constants without invoking a C compiler | Empty |
-| `p fmt FILE` | Print canonical source, including any holes | Source |
-| `p fmt FILE --check` | Compare the file with its formatted form | Empty |
-| `p interface FILE` | Export signatures, type schemas, and contracts without implementations | JSON |
-| `p holes FILE` | Collect constraints for each `?` | One JSON object per line |
-| `p holes FILE --context` | Include the current section, contract, and available calls | One JSON object per hole |
-| `p fill FILE --hole N` | Read one expression from stdin, validate the substitution, and print the updated source | Source |
-| `p fill FILE --batch` | Read a JSON object mapping hole IDs to expressions and validate all replacements against the same snapshot | Source |
-| `p build FILE --entry NAME -o PATH` | Create a native executable | Empty |
-| `p run FILE --entry NAME` | Build a temporary executable and forward the standard streams | One JSON result |
-| `p test FILE` | Build and run the built-in tests of all modules | An object with `passed` and `failed` counts |
-| `p verify FILE` | Check supported proof obligations | Status objects per function |
+| `lamal check FILE` | Check the dependency graph, function bodies, and test constants without invoking a C compiler | Empty |
+| `lamal fmt FILE` | Print canonical source, including any holes | Source |
+| `lamal fmt FILE --check` | Compare the file with its formatted form | Empty |
+| `lamal interface FILE` | Export signatures, type schemas, and contracts without implementations | JSON |
+| `lamal holes FILE` | Collect constraints for each `?` | One JSON object per line |
+| `lamal holes FILE --context` | Include the current section, contract, and available calls | One JSON object per hole |
+| `lamal fill FILE --hole N` | Read one expression from stdin, validate the substitution, and print the updated source | Source |
+| `lamal fill FILE --batch` | Read a JSON object mapping hole IDs to expressions and validate all replacements against the same snapshot | Source |
+| `lamal build FILE --entry NAME -o PATH` | Create a native executable | Empty |
+| `lamal run FILE --entry NAME` | Build a temporary executable and forward the standard streams | One JSON result |
+| `lamal test FILE` | Build and run the built-in tests of all modules | An object with `passed` and `failed` counts |
+| `lamal verify FILE [--timeout-ms N]` | Check supported proof obligations | Status objects per function |
 
-Without `--entry`, `build` and `run` select `main` in the root module. A missing entry point produces `E_ENTRY`. Other commands do not require `main`. With `build`, `--emit c` and `--emit ir` write the selected representation to `PATH` instead of an executable. `-O0` and `-O2` must have identical observable behavior. The default is `-O0`. The build writes its output atomically after all checks succeed. The output path must not refer to any source file, including through a link. The compiler protects existing `.p` files outside the loaded project as well.
+Without `--entry`, `build` and `run` select `main` in the root module. A missing entry point produces `E_ENTRY`. Other commands do not require `main`. With `build`, `--emit c` and `--emit ir` write the selected representation to `PATH` instead of an executable. `-O0` and `-O2` must have identical observable behavior. The default is `-O0`. The build writes its output atomically after all checks succeed. The output path must not refer to any source file, including through a link. The compiler protects existing `.la` files outside the loaded project as well.
+
+With `build --report`, a successful build writes one JSON object to stdout. Fields include `v`, `compiler`, `version`, `entry`, `artifact`, `optimization`, `passes`, `target`, `gcc`, `flags`, `python`, `before` and `after`. The two counts objects describe blocks and instructions across all modules. For IR or C output the compiler does not invoke GCC, so `target` and `gcc` are null and `flags` is empty.
 
 Exit codes are fixed. `0` means success, `1` a source or substitution error or a formatting mismatch, `2` a test mismatch, `3` an input or runtime error, `4` an unproved obligation, `64` invalid command arguments, and `70` a tool or environment failure. Reporting valid holes with `holes` or leaving holes after `fill` counts as success. Errors are reported on stderr. The test runner stops at the first mismatch and prints its count object even when it exits with code 2.
 
@@ -42,7 +44,7 @@ The native program reads exactly one UTF-8 JSON array from stdin and writes one 
 Output is compact, with no whitespace outside strings, literal Unicode characters, and the five escape sequences supported by the source language. There is no `null` value. An `err` value of type `res` is a normal result and exits with code 0. On a runtime failure, stdout is empty. Failed reads and writes report `E_IO` and exit with code 70. A write failure can leave partial output, which the caller must discard.
 
 ```sh
-p build examples/v1/order.p -o ./order
+lamal build examples/v1/order.la -o ./order
 printf '%s\n' '[[{"price":9,"count":3},{"price":5,"count":1}],50]' | ./order
 ```
 
@@ -52,10 +54,10 @@ The expected output is `18`. The program computes costs of `27` and `5` and subt
 
 The [JSON Schema](../spec/diagnostic.schema.json) defines the fields and valid code–phase combinations. Each diagnostic occupies one line, without color codes or host tracebacks. Key order is insignificant. Required fields include the version `v`, `phase`, `code`, the file path `file` relative to the build root, `line`, `col`, and the half-open byte range `[start,end)` in the original UTF-8 source before CRLF normalization. Byte offsets start at zero. Lines and columns start at one. Columns count Unicode scalar values, with each tab counting as one. At EOF the range is empty. For an encoding error, the column follows the last valid character. An unlocated diagnostic has an empty `file` and four zero location numbers.
 
-For `bad.p` containing `fn int f int x`, LF, `return + x true`, and LF, the range points to `true`.
+For `bad.la` containing `fn int f int x`, LF, `return + x true`, and LF, the range points to `true`.
 
 ```json
-{"v":1,"phase":"check","code":"E_TYPE","file":"bad.p","line":2,"col":12,"start":26,"end":30,"exp":"int","got":"bool"}
+{"v":1,"phase":"check","code":"E_TYPE","file":"bad.la","line":2,"col":12,"start":26,"end":30,"exp":"int","got":"bool"}
 ```
 
 | Phase | Codes and meaning |
@@ -82,11 +84,11 @@ For reproducibility, modules are traversed depth first in `use` order. Each file
 For `check`, `holes`, and `fill`, `--compact` selects the compact projection of protocol 1. Each line is an array of the form `[code,file,start,end,exp,got]`. Missing values are represented by `null`. For `E_HOLE`, the last element is `[hole,scope,related]`; an independent hole has an empty `related` array. Successful `fill` output remains source text.
 
 ```json
-["E_TYPE","bad.p",26,30,"int","bool"]
+["E_TYPE","bad.la",26,30,"int","bool"]
 ```
 
 ```json
-["E_HOLE","choose.p",32,33,"bool",[0,{"x":"int","y":"int"},[]]]
+["E_HOLE","choose.la",32,33,"bool",[0,{"x":"int","y":"int"},[]]]
 ```
 
 The client needs the same UTF-8 snapshot to recover line and column. The code determines the phase. Other optional details are omitted. For the type error above, the full form used 43 `o200k_base` tokens without a final LF and the compact form used 15. Qwen2.5-Coder used 46 and 17 respectively. This is a local measurement for one diagnostic.
@@ -101,15 +103,15 @@ The client needs the same UTF-8 snapshot to recover line and column. The code de
 
 `holes` checks the dependency graph. Dependencies must be complete. It emits an `E_HOLE` object for each hole in the root file, ordered by byte offset. In this mode these objects are stdout data. Hole IDs start at zero and apply to the current text version. `scope` contains only visible values. Request signatures separately with `interface`.
 
-For the following `choose.p`, the hole expects a Boolean condition.
+For the following `choose.la`, the hole expects a Boolean condition.
 
-```p
+```lamal
 fn int choose int x y
 return if ? x y
 ```
 
 ```json
-{"v":1,"phase":"edit","code":"E_HOLE","file":"choose.p","line":2,"col":11,"start":32,"end":33,"hole":0,"exp":"bool","scope":{"x":"int","y":"int"}}
+{"v":1,"phase":"edit","code":"E_HOLE","file":"choose.la","line":2,"col":11,"start":32,"end":33,"hole":0,"exp":"bool","scope":{"x":"int","y":"int"}}
 ```
 
 If there is no unique expected type yet, `exp` is `null`. `related` lists other holes required to have the same type. The holes in `== ? ?` and those in `== some ? some ?` are related. In `== some ? none int` the expected type is `int`. The editor does not assume `int` or reject a valid continuation on the basis of incomplete information.
@@ -129,4 +131,8 @@ The initial `verify` profile covers nonrecursive scalar code with `int`, `bool`,
 | `vacuous` | The `in` condition is false for every permitted parameter value |
 | `unknown` | Insufficient information, an unsupported operation, or an exhausted solver limit. `reason` explains why |
 
-Statuses are returned on stdout with `v` and `fn`; associated errors go to stderr. Exit code 0 requires every function to be `proved`. Runtime checks remain in the executable regardless of status. Contract quality requires separate review. For example, `out >= result lo` permits a function that always returns `lo`.
+Statuses are returned on stdout with `v` and `fn`. Associated errors go to stderr. Exit code 0 requires every function to be `proved`. Runtime checks remain in the executable regardless of status. Contract quality requires separate review. For example, `out >= result lo` permits a function that always returns `lo`.
+
+The compiler emits one JSON object per line in dependency and declaration order, including imported functions. `fn` is the qualified name of the function under verification. `status` is one of the four values above. A counterexample includes `args` and the runtime error code in `reason`. The accompanying `E_COUNTEREXAMPLE` diagnostic identifies the original failure location and gives the failing function and code in `got`. An unsupported function or exhausted limit emits `E_UNPROVED`. An empty domain emits `E_VACUOUS`. Any of these results sets exit code 4. Static errors including holes stop verification and use normal source diagnostics.
+
+The solver budget defaults to 3000 ms per function. `--timeout-ms` accepts integers from 1 through 2147483647. The translator also limits each function to 20000 expression visits including inlined calls. Missing Z3, unsupported recursion, a replay mismatch and unsupported data types produce `unknown`.

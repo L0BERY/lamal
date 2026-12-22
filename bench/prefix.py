@@ -6,10 +6,10 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from p.diagnostics import Diagnostic
-from p.editor import contexts, fill
-from p.modules import Session
-from p.ops import ARITHMETIC, EQUALITY, FORMS, LOGICAL, ORDER
+from lamal.diagnostics import Diagnostic
+from lamal.editor import contexts, fill
+from lamal.modules import Session
+from lamal.ops import ARITHMETIC, EQUALITY, FORMS, LOGICAL, ORDER
 
 
 OPS = ARITHMETIC | EQUALITY | LOGICAL | ORDER | {"if"}
@@ -20,7 +20,7 @@ class Probe:
     """Complete unfinished operands with holes and ask the normal checker for constraints."""
     def __init__(self, source):
         self.session = Session()
-        self.project = self.session.analyze("probe.p", raw=source.encode(), partial=True)
+        self.project = self.session.analyze("probe.la", raw=source.encode(), partial=True)
         context, = contexts(self.project)
         self.calls = context["calls"]
         self.atoms = set(context["diagnostic"]["scope"]) | {"true", "false"}

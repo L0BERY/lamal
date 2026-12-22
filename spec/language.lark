@@ -1,4 +1,4 @@
-// .p 1.0 draft. Lark, parser="lalr", lexer="basic".
+// lamal 1.0 draft. Lark, parser="lalr", lexer="basic".
 // UTF-8, lexemic boundaries, qualified names and limits see docs/language.md.
 // Restrictions on types and constants in the test are checked after analysis.
 start: use_decl* (record | function)+

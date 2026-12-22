@@ -1,0 +1,10 @@
+fn int step int x
+return if < x 1000 + x 37 - x 997
+test 999 1036
+test 1000 3
+
+fn int main int count seed
+in >= count 0
+return repeat step count seed
+test 0 42 42
+test 2 999 39

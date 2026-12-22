@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": ".p diagnostics, version 1",
+  "title": "lamal diagnostics, version 1",
   "type": "object",
   "required": [
     "v",

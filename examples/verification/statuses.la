@@ -1,0 +1,19 @@
+fn int safe int x y
+in and != y 0 or != x -2147483648 != y -1
+return div x y
+test -7 3 -2
+
+fn int incorrect int x lo hi
+in <= lo hi
+return lo
+out == result if < x lo lo if > x hi hi x
+test 5 0 9 fails E_OUT
+
+fn int empty
+in false
+return 0
+test fails E_IN
+
+fn int size str text
+return len text
+test "lamal" 5

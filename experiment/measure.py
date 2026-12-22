@@ -82,12 +82,12 @@ def main():
 
 
 def report(programs, name, size):
-    clamp = Path(__file__).with_name("clamp.p").read_text().strip()
+    clamp = Path(__file__).with_name("clamp.la").read_text().strip()
     print("\n" + name)
     for label in programs[0]:
         counts = [size(p[label]) for p in programs]
         print(f"{label:<14}{sum(counts):4}   {counts}")
-    print("clamp.p", size(clamp), "without tests", size(clamp.split("\ntest")[0]))
+    print("clamp.la", size(clamp), "without tests", size(clamp.split("\ntest")[0]))
     print("clamp body", size(CASES[-1][3]), "with min/max", size("min hi max lo x"))
     for word in (" return", " r", " int", " i", " i32", " if", " ?"):
         print(repr(word), size(word), end="  ")

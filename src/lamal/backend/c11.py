@@ -1,7 +1,7 @@
 """Emit standalone C11 for a verified graph with an explicit bounded call stack."""
 import json
 
-from .instructions import call, instruction, string, var
+from .instructions import call, instruction, leaf_failure, local, string, var
 from ..diagnostics import Diagnostic, ROOT
 from ..ir import Branch, Function, Jump, Return
 from ..ir.verify import verify, require
@@ -50,11 +50,58 @@ def descriptors(types):
     yield "};"
 
 
-def kernel(functions, ids, types, width):
+def scalar_leaf(fn):
+    """Bound code growth and keep ownership and nested calls on the managed path."""
+    if len(fn.blocks) > 16 or sum(len(b.instructions) for b in fn.blocks) > 64:
+        return False
+    for block in fn.blocks:
+        if any(tag(p.kind) not in ("int", "bool", "range") for p in block.params):
+            return False
+        for ins in block.instructions:
+            if ins.callee or (ins.result and tag(ins.result.kind) not in ("int", "bool", "range")):
+                return False
+    return True
+
+
+def leaf(fn, index, types):
+    """Emit a direct C call for scalar leaves, sharing the checked instruction emitter."""
+    args = ", ".join(f"Value {local(p)}" for p in fn.blocks[0].params)
+    yield f"static inline Outcome leaf{index}({args or 'void'}) {{"
+    for i, block in enumerate(fn.blocks):
+        if i:
+            for param in block.params:
+                yield f"    Value {local(param)};"
+        for ins in block.instructions:
+            if ins.result:
+                yield f"    Value {local(ins.result)};"
+    for i, block in enumerate(fn.blocks):
+        if i:
+            yield f"b{i}:"
+        for ins in block.instructions:
+            for line in instruction(ins, fn.name, types, slot=local, fail=leaf_failure):
+                yield "    " + line
+        match block.end:
+            case Return(value):
+                yield f"    return (Outcome){{{local(value)}, NULL, NULL}};"
+            case Branch(cond, yes, no):
+                yield f"    if ({local(cond)}.n) goto b{yes}; else goto b{no};"
+            case Jump(target, args):
+                for param, arg in zip(fn.blocks[target].params, args, strict=True):
+                    yield f"    {local(param)} = {local(arg)};"
+                yield f"    goto b{target};"
+    yield "}"
+
+
+def kernel(functions, ids, types, width, fast):
     # Frames own each initialized SSA slot until return or a failure exit.
-    sites = sum(ins.callee is not None for fn in functions.values()
-                for block in fn.blocks for ins in block.instructions)
-    yield f"enum {{ DEPTH = {CALL_LIMIT if sites else 1}, WIDTH = {width} }};"
+    targets = {ins.callee for fn in functions.values() for block in fn.blocks
+               for ins in block.instructions if ins.callee}
+    direct = {name for name in targets if fast and scalar_leaf(functions[name])}
+    for name in functions:
+        if name in direct:
+            yield from leaf(functions[name], ids[name], types)
+    depth = CALL_LIMIT if targets - direct else 1
+    yield f"enum {{ CALL_LIMIT = {CALL_LIMIT}, DEPTH = {depth}, WIDTH = {width} }};"
     yield "typedef struct { size_t resume, index; Value v[WIDTH]; } Frame;"
     yield "static void clear_frame(Frame *f) {"
     yield "    for (size_t i = 0; i < WIDTH; ++i) move_to(&f->v[i], scalar(0));"
@@ -79,6 +126,7 @@ def kernel(functions, ids, types, width):
     yield "    }"
 
     site = 0
+    resumes = []
     for name, fn in functions.items():
         prefix = f"f{ids[name]}_b"
         for index, block in enumerate(fn.blocks):
@@ -86,7 +134,9 @@ def kernel(functions, ids, types, width):
             for ins in block.instructions:
                 if ins.callee:
                     params = functions[ins.callee].blocks[0].params
-                    lines = call(ins, name, types, site, ids[ins.callee], params)
+                    if ins.callee not in direct:
+                        resumes.append(site)
+                    lines = call(ins, name, types, site, ids[ins.callee], params, ins.callee in direct)
                     site += 1
                 else:
                     lines = instruction(ins, name, types)
@@ -109,7 +159,7 @@ def kernel(functions, ids, types, width):
     yield "    if (frame == stack) return (Outcome){result, NULL, NULL};"
     yield "    --frame;"
     yield "    switch (frame->resume) {"
-    for index in range(sites):
+    for index in resumes:
         yield f"    case {index}: goto resume{index};"
     yield "    default: abort();"
     yield "    }"
@@ -194,7 +244,7 @@ def test_main(functions, ids, types, tests):
     yield "}"
 
 
-def emit_graph(functions, entry=None, tests=None):
+def emit_graph(functions, entry=None, tests=None, *, fast=False):
     signatures = {name: fn.signature for name, fn in functions.items()}
     for name, fn in functions.items():
         require(fn.name == name, "inconsistent link name")
@@ -207,9 +257,9 @@ def emit_graph(functions, entry=None, tests=None):
     return "\n".join([f"#define P_TEST {int(tests is not None)}",
                       (runtime / "values.h").read_text(encoding="utf-8"),
                       *descriptors(types), (runtime / "json.h").read_text(encoding="utf-8"),
-                      *kernel(functions, ids, types, width), *wrapper, ""])
+                      *kernel(functions, ids, types, width, fast), *wrapper, ""])
 
 
-def emit(fn: Function, tests=None):
+def emit(fn: Function, tests=None, *, fast=False):
     cases = None if tests is None else [(fn.name, test) for test in tests]
-    return emit_graph({fn.name: fn}, fn.name, cases)
+    return emit_graph({fn.name: fn}, fn.name, cases, fast=fast)

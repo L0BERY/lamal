@@ -1,18 +1,18 @@
-# .p compiler 0.3.1
+# lamal compiler 0.3.1
 
 This release completes steps 8 and 9 of the [compiler plan](compiler.md). Builds use Python 3.12+ and GCC on Linux or WSL. The generator emits a standalone C11 translation unit. The executable reads one JSON array from stdin and requires only the system C library.
 
 ## Changes in 0.3.1
 
-- `build` refuses to replace an existing `.p` file, including a module outside the import graph. The original file stays intact. The command reports `E_IO` and exits with code 70.
-- [Type constraints](../src/p/constraints.py) preserve known constructors and connect nested holes across comparisons, branches, projections and collection operations. Incompatible partial substitutions fail with `E_TYPE`.
+- `build` refuses to replace an existing `.la` file, including a module outside the import graph. The original file stays intact. The command reports `E_IO` and exits with code 70.
+- [Type constraints](../src/lamal/constraints.py) preserve known constructors and connect nested holes across comparisons, branches, projections and collection operations. Incompatible partial substitutions fail with `E_TYPE`.
 - Rechecking a module after a record schema changes preserves earlier project snapshots. The reference interpreter uses explicit stacks for input validation and structural comparison of deeply nested records.
 - Native programs validate record fields in declaration order, buffer fields that arrive early and report nested input paths. A failed read or write reports `E_IO` with exit code 70. This also covers writing a test summary.
 - The documentation check and the [optional tokenizer command](../bench/README.md) work again.
 
 ### Nested hole example
 
-```p
+```lamal
 fn bool present
 return == some ? none int
 ```
@@ -21,9 +21,9 @@ The expected type of the hole is `int` in either operand order. In `== some ? so
 
 ## An order across two modules
 
-[prices.p](../examples/v1/prices.p) declares the `Item` record and the `cost` function. [order.p](../examples/v1/order.p) imports them and computes the remaining budget. This function sums the cost of all items.
+[prices.la](../examples/v1/prices.la) declares the `Item` record and the `cost` function. [order.la](../examples/v1/order.la) imports them and computes the remaining budget. This function sums the cost of all items.
 
-```p
+```lamal
 use prices
 
 fn int total vec prices.Item items
@@ -38,15 +38,15 @@ Build the application from the project root.
 
 ```sh
 mkdir -p build
-./bin/p interface examples/v1/prices.p
-./bin/p test examples/v1/order.p -O2
-./bin/p build examples/v1/order.p --emit ir -o build/order.ir
-./bin/p build examples/v1/order.p --emit c -o build/order.c
-./bin/p build examples/v1/order.p -O2 -o build/order
+./bin/lamal interface examples/v1/prices.la
+./bin/lamal test examples/v1/order.la -O2
+./bin/lamal build examples/v1/order.la --emit ir -o build/order.ir
+./bin/lamal build examples/v1/order.la --emit c -o build/order.c
+./bin/lamal build examples/v1/order.la -O2 -o build/order
 printf '%s\n' '[[{"price":9,"count":3},{"price":5,"count":1}],50]' | ./build/order
 ```
 
-The built-in tests of both modules return `{"passed":8,"failed":0}`. The last invocation prints `18`. An incorrectly typed field produces `E_INPUT` before `main` is called. A negative price has a valid type but violates the precondition of `prices.cost`, producing `E_IN` at a location in `prices.p`.
+The built-in tests of both modules return `{"passed":8,"failed":0}`. The last invocation prints `18`. An incorrectly typed field produces `E_INPUT` before `main` is called. A negative price has a valid type but violates the precondition of `prices.cost`, producing `E_IN` at a location in `prices.la`.
 
 ## Values and operations
 
@@ -60,21 +60,21 @@ The built-in tests of both modules return `{"passed":8,"failed":0}`. The last in
 | Traversal | `map` preserves container shape, and `filter` returns a vector. `find` stops at the first match. `fold` and `sum` traverse left to right. `repeat` evaluates both arguments before checking the count. |
 | Comparison and copying | `==` and `!=` compare same-type values structurally. `sort` sorts a copy. `push` and `concat` leave operands unchanged. |
 
-See the [specification](language.md) for complete rules and signatures. Run the [variant](../examples/v1/types.p) and [collection](../examples/v1/collections.p) examples independently.
+See the [specification](language.md) for complete rules and signatures. Run the [variant](../examples/v1/types.la) and [collection](../examples/v1/collections.la) examples independently.
 
 ```sh
-printf '[3,0]\n' | ./bin/p run examples/v1/types.p --entry divide
-printf '["я🙂"]\n' | ./bin/p run examples/v1/collections.p --entry size
-printf '[[2,4,8],-1,99]\n' | ./bin/p run examples/v1/collections.p --entry pick
+printf '[3,0]\n' | ./bin/lamal run examples/v1/types.la --entry divide
+printf '["я🙂"]\n' | ./bin/lamal run examples/v1/collections.la --entry size
+printf '[[2,4,8],-1,99]\n' | ./bin/lamal run examples/v1/collections.la --entry pick
 ```
 
 The results are `{"err":"zero"}`, `2`, and `99` respectively. Dividing `-2147483648` by `-1` in `divide` produces `E_OVERFLOW`, empty stdout, and exit code 3.
 
 ## Runtime and ownership
 
-[Declaration checking](../src/p/declarations.py) resolves record dependencies before checking bodies. `interface` emits `records` with fields in declaration order. Changing an imported record schema updates dependent signatures and invalidates client checking results. The [IR verifier](../src/p/ir/verify.py) checks operation types, signature agreement, and access to variant payloads only along edges with the matching tag.
+[Declaration checking](../src/lamal/declarations.py) resolves record dependencies before checking bodies. `interface` emits `records` with fields in declaration order. Changing an imported record schema updates dependent signatures and invalidates client checking results. The [IR verifier](../src/lamal/ir/verify.py) checks operation types, signature agreement, and access to variant payloads only along edges with the matching tag.
 
-The [generator](../src/p/backend/instructions.py) emits a loop for each traversal, calling the known function directly. The counter and accumulator live in the caller's frame. Recursion and calls within traversals share the limit of 1024 active calls.
+The [generator](../src/lamal/backend/instructions.py) emits a loop for each traversal, calling the known function directly. The counter and accumulator live in the caller's frame. Recursion and calls within traversals share the limit of 1024 active calls.
 
 The [runtime](../runtime/values.h) stores composite values in immutable, reference-counted blocks with a type descriptor ID. Strings track byte and scalar counts separately.
 
@@ -89,7 +89,7 @@ The [runtime](../runtime/values.h) stores composite values in immutable, referen
 ./tools/ci.sh
 ```
 
-With the dependencies from [tools/requirements.txt](../tools/requirements.txt) installed, run `python3 tools/check_spec.py --compiler ./bin/p --release 0.3`. The corpus contains 61 cases. Execution cases are checked at both `-O0` and `-O2`. [Additional tests](../tests/test_values.py) compare native programs with the [reference interpreter](../src/p/reference.py) and exercise malformed JSON, editor behavior, and the type cache.
+With the dependencies from [tools/requirements.txt](../tools/requirements.txt) installed, run `python3 tools/check_spec.py --compiler ./bin/lamal --release 0.3`. The corpus contains 61 cases. Execution cases are checked at both `-O0` and `-O2`. [Additional tests](../tests/test_values.py) compare native programs with the [reference interpreter](../src/lamal/reference.py) and exercise malformed JSON, editor behavior, and the type cache.
 
 `python3 tools/check_memory.py` requires GCC with AddressSanitizer, LeakSanitizer, and UndefinedBehaviorSanitizer. The [memory checks](../tools/check_memory.py) cover all eight runtime error codes, input errors, stopping at the first test mismatch, and successive individual allocation failures. For `E_SIZE`, test C code supplies an object with length `INT32_MAX` without allocating a huge array. This checks that the operation fails before accessing elements.
 

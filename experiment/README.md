@@ -9,8 +9,8 @@ From the project root, with Python 3 and GCC on PATH, run the following. The exe
 ```sh
 cd experiment
 build=$(mktemp -d)
-python3 probe.py clamp.p
-python3 probe.py clamp.p -o "$build/clamp"
+python3 probe.py clamp.la
+python3 probe.py clamp.la -o "$build/clamp"
 "$build/clamp" --test
 "$build/clamp" 17 0 9
 python3 -m unittest -v

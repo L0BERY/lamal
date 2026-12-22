@@ -8,11 +8,12 @@ import tempfile
 import unittest
 
 from tests.support import ROOT, program
-from p.backend.c11 import emit
-from p.diagnostics import Diagnostic
-from p.driver import compile_c
-from p.ir.lower import lower
-from p.reference import execute
+from lamal.backend.c11 import emit
+from lamal.diagnostics import Diagnostic
+from lamal.driver import compile_c
+from lamal.ir.lower import lower
+from lamal.ir.optimize import optimize
+from lamal.reference import execute
 
 sys.path.insert(0, str(ROOT / "experiment"))
 from measure import CASES, variants
@@ -41,9 +42,11 @@ class Differential(unittest.TestCase):
 
     def compare(self, source, samples, oracle=None):
         checked = program(source)
-        code = emit(lower(checked))
+        raw = lower(checked)
+        optimized = optimize({raw.name: raw})[raw.name]
         samples = list(samples)
         for optimization in ("0", "2"):
+            code = emit(optimized if optimization == "2" else raw, fast=optimization == "2")
             compile_c(code, self.exe, optimization)
             for args in samples:
                 with self.subTest(source=source, opt=optimization, args=args):
@@ -81,7 +84,7 @@ class Differential(unittest.TestCase):
     def test_control_and_order(self):
         nums = [-2147483648, -1, 0, 1, 2147483647]
         for name in ("contracts", "guarded", "first_error"):
-            self.compare((ROOT / "examples/scalar" / f"{name}.p").read_text(),
+            self.compare((ROOT / "examples/scalar" / f"{name}.la").read_text(),
                          product(nums, repeat=2))
         source = ("fn bool f bool a b c int x y "
                   "let bool z if a == b c not b "

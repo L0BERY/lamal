@@ -1,10 +1,10 @@
-# .p language · Draft specification 1.0
+# lamal language · Draft specification 1.0
 
-**Status** This is the target specification. The `.p` extension comes from the original experiment. The language has no permanent name yet. Section 14 lists the capabilities of the [prototype](../experiment/README.md).
+**Status** This is the target specification. The language is named **lamal**. Source files use the case-sensitive `.la` extension. Section 14 lists the capabilities of the [prototype](../experiment/README.md).
 
 [Grammar](../spec/language.lark) · [Interface and diagnostics](protocol.md) · [Examples](../examples) · [Compiler plan](compiler.md)
 
-The [0.3 compiler](release-0.3.md) supports all types in section 5, the operations in sections 6–8, modules, recursion, contracts, tests, and checked substitutions.
+The [0.4 compiler](release-0.4.md) supports all types in section 5, the operations in sections 6–8, modules, recursion, contracts, tests, and checked substitutions.
 
 ## 1. Purpose and scope
 
@@ -16,7 +16,7 @@ Each node has one syntactic form and each tree has one canonical representation.
 
 ### Complete example
 
-```p
+```lamal
 fn int clamp int x lo hi
 in <= lo hi
 return min hi max lo x
@@ -56,13 +56,13 @@ Each fragment was measured separately without LF using the experiment's vocabula
 
 ## 3. Modules and declarations
 
-One file `name.p` defines one module `name`. The search root is the directory of the file passed to the compiler. `use prices` imports the adjacent `prices.p`. Module names match filenames case-sensitively. Version 1.0 has no import paths, network lookup, environment search, or implicit dependency loading.
+See the [library design](libraries.md) for future package support. One file `name.la` defines one module `name`. The search root is the directory of the file passed to the compiler. `use prices` imports the adjacent `prices.la`. Module names match filenames case-sensitively. Version 1.0 has no import paths, network lookup, environment search, or implicit dependency loading.
 
 Zero or more `use` declarations come first, followed by at least one record or function declaration in any order. A duplicate import produces `E_DUP`, a missing module `E_MODULE`, and an import cycle, including self-import, `E_IMPORT_CYCLE`. All functions and records are visible to direct importers. Local declarations are unqualified. Imported declarations use `module.name` or `module.Type`. Transitive imports do not introduce names.
 
 The compiler collects all function signatures and record schemas before checking bodies. Forward references and mutual recursion are allowed. There are no function overloads, implicit imports, global variables, or expressions evaluated at module load time. The entry point is selected at build time.
 
-```p
+```lamal
 use prices
 
 fn int total vec prices.Item items
@@ -73,7 +73,7 @@ out >= result 0
 test [vec prices.Item (prices.Item 9 3) (prices.Item 5 1)] 32
 ```
 
-[prices.p](../examples/v1/prices.p) declares `Item` and `cost`. [order.p](../examples/v1/order.p) contains the complete application.
+[prices.la](../examples/v1/prices.la) declares `Item` and `cost`. [order.la](../examples/v1/order.la) contains the complete application.
 
 ## 4. Functions, scope, and calls
 
@@ -94,7 +94,7 @@ Test*
 4. A **call** has the form `(name arguments…)`. Both parentheses are required for zero arguments, as in `(zero)`. The signature determines arity after parsing. A mismatch produces `E_ARITY`. Arguments are positional and must have exactly the declared types. Functions cannot be used as values.
 5. **Built-in operations** start with a reserved word or symbol and have known arity. Grouping parentheses, infix operators, implicit calls, assignment, and early return are absent. Each function has exactly one `return`.
 
-```p
+```lamal
 fn int zero
 return 0
 test 0
@@ -163,7 +163,7 @@ Composite comparisons require matching variant tags, lengths, and corresponding 
 
 ## 7. Records, pairs, and expected errors
 
-```p
+```lamal
 type Point int x y
 
 fn int horizontal Point point
@@ -184,7 +184,7 @@ test (Point 2 5) 2
 
 Pattern matching is exhaustive. `match` evaluates its subject once and executes one branch. A bound name's annotation must match the payload type. The name is visible only in its branch. Both branches have the same result type.
 
-```p
+```lamal
 fn int pick vec int xs int i fallback
 return match at xs i some int x x none fallback
 test [vec int 7 8] 1 -1 8
@@ -196,7 +196,7 @@ test ok int str 5 5
 test err int str "empty" 0
 ```
 
-`err` is an ordinary value. Contract violations, overflow, and other runtime errors abort the entire call. Version 1.0 does not catch such errors. For an expected division by zero, explicitly return `err` before dividing, as in [types.p](../examples/v1/types.p).
+`err` is an ordinary value. Contract violations, overflow, and other runtime errors abort the entire call. Version 1.0 does not catch such errors. For an expected division by zero, explicitly return `err` before dividing, as in [types.la](../examples/v1/types.la).
 
 ## 8. Strings and sequences
 
@@ -224,7 +224,7 @@ In the table, `S T` means `vec T` or `array N T`. The same `S` in the result pre
 
 Ordinary operations evaluate all arguments before checking their own conditions. In particular, `repeat` evaluates `n` and then `init` before checking the sign of `n`. Collection traversal is sequential in increasing index order. Each call to `f` enforces its own contracts. The first failure stops further calls.
 
-```p
+```lamal
 fn bool positive int x
 return > x 0
 
@@ -265,7 +265,7 @@ At most 1024 user-function calls may be active. The entry point has depth 1. A c
 
 `test` applies to the immediately preceding function. For `k` parameters, a successful test contains exactly `k` argument constants and one result constant. An error test contains `k` constants and `fails CODE`. For a parameterless function, `test 42` specifies the expected result.
 
-```p
+```lamal
 fn int checked int x y
 in != y 0
 assert >= x 0
@@ -299,7 +299,7 @@ The formatter does not reorder arguments, tests, or declarations. Canonical AST 
 
 `?` replaces a complete expression, including an argument subexpression. The valid prefix `return + x` is incomplete, while `return + x ?` is syntactically complete. For each hole, the editor reports its range, type constraints, available values, and signatures. Validation also runs after substitution. A model token need not coincide with a language token.
 
-```p
+```lamal
 fn int choose int x y
 return if ? x y
 ```
@@ -318,4 +318,4 @@ The hole here requires `bool`. For `return == ? ?` in a function returning `bool
 | Model support | Stop at the first `?` | All holes and substitution validation |
 | Lexing | Space-separated tokens | Strings, delimiters, comments, exact token boundaries |
 
-The old [clamp.p](../experiment/clamp.p) example remains valid. To migrate functions whose `out` refers to local bindings, move internal checks to `assert` and express the external result in terms of parameters. Rename identifiers that have become keywords. The build tool selects the semantics version and records it in artifact metadata.
+The old [clamp.la](../experiment/clamp.la) example remains valid. To migrate functions whose `out` refers to local bindings, move internal checks to `assert` and express the external result in terms of parameters. Rename identifiers that have become keywords. Use `build --report` to record the compiler version, target and optimization settings.

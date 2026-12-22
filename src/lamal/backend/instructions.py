@@ -14,19 +14,28 @@ def var(value):
     return f"frame->v[{value.id}]"
 
 
+def local(value):
+    return f"v{value.id}"
+
+
+def leaf_failure(ins, code, name):
+    nested = string(Diagnostic(code, ins.span, fn=name).json())
+    return f'return (Outcome){{scalar(0), "{code}", {nested}}};'
+
+
 def failure(ins, code, name):
     origin = string(Diagnostic(code, ins.span).json())
     nested = string(Diagnostic(code, ins.span, fn=name).json())
     return f'return unwind(stack, frame, "{code}", frame == stack ? {origin} : {nested});'
 
 
-def instruction(ins, name, types):
+def instruction(ins, name, types, *, slot=var, fail=failure):
     op = ins.op
-    args = list(map(var, ins.args))
+    args = list(map(slot, ins.args))
     if ins.result is None:
-        yield f"if (!{args[0]}.n) " + failure(ins, ins.failures[0], name)
+        yield f"if (!{args[0]}.n) " + fail(ins, ins.failures[0], name)
         return
-    dst, kind = var(ins.result), ins.result.kind
+    dst, kind = slot(ins.result), ins.result.kind
     t = types[kind]
     x = args[0] if args else None
     if op == "const":
@@ -37,14 +46,17 @@ def instruction(ins, name, types):
         else:
             rhs = f"scalar({int(ins.literal)}LL)"
     elif op in EQUALITY:
-        rhs = f"scalar({'!' if op == '!=' else ''}equal({x}, {args[1]}))"
+        if tag(ins.args[0].kind) in ("int", "bool", "range"):
+            rhs = f"scalar({x}.n {op} {args[1]}.n)"
+        else:
+            rhs = f"scalar({'!' if op == '!=' else ''}equal({x}, {args[1]}))"
     elif op in ("not", "is_left"):
         rhs = f"scalar(!{x}.n)"
     elif op in ARITHMETIC | ORDER:
         # Even the product of two int32 values is representable in int64.
         a, b = [v + ".n" for v in args]
         if "E_DIV_ZERO" in ins.failures:
-            yield f"if (!{b}) " + failure(ins, "E_DIV_ZERO", name)
+            yield f"if (!{b}) " + fail(ins, "E_DIV_ZERO", name)
         if op in ("min", "max"):
             cmp = "<" if op == "min" else ">"
             rhs = f"scalar({a} {cmp} {b} ? {a} : {b})"
@@ -86,14 +98,14 @@ def instruction(ins, name, types):
         rhs = f"at_index({t}, {x}, {args[1]}.n)"
     elif op in ("push", "concat"):
         extra = "1" if op == "push" else args[1] + ".obj->len"
-        yield f"if ({x}.obj->len > INT32_MAX - {extra}) " + failure(ins, "E_SIZE", name)
+        yield f"if ({x}.obj->len > INT32_MAX - {extra}) " + fail(ins, "E_SIZE", name)
         rhs = f"combine({t}, {x}, {args[1]}, {int(op == 'push')})"
     elif op == "zip":
         rhs = f"zip_values({t}, {types[kind.items[0]]}, {x}, {args[1]})"
     elif op == "sum":
         yield f"for (size_t i = 0; i < {x}.obj->len; ++i) {{"
         yield f"    {dst}.n += {x}.obj->items[i].n;"
-        yield f"    if ({dst}.n < INT32_MIN || {dst}.n > INT32_MAX) " + failure(ins, "E_OVERFLOW", name)
+        yield f"    if ({dst}.n < INT32_MIN || {dst}.n > INT32_MAX) " + fail(ins, "E_OVERFLOW", name)
         yield "}"
         return
     elif op in ("to_vec", "sort"):
@@ -106,12 +118,21 @@ def instruction(ins, name, types):
     if op == "sort":
         yield f"if ({dst}.obj->len > 1) qsort({dst}.obj->items, {dst}.obj->len, sizeof(Value), ascending);"
     if "E_OVERFLOW" in ins.failures:
-        yield f"if ({dst}.n < INT32_MIN || {dst}.n > INT32_MAX) " + failure(ins, "E_OVERFLOW", name)
+        yield f"if ({dst}.n < INT32_MIN || {dst}.n > INT32_MAX) " + fail(ins, "E_OVERFLOW", name)
 
 
-def invoke(ins, name, site, target, params, args):
+def invoke(ins, name, site, target, params, args, direct):
     # All arguments have already been evaluated. The callee borrows from the
     # caller only long enough to acquire a separate reference for each slot.
+    if direct:
+        # A leaf cannot make another call. Check its logical frame before entry.
+        yield "if (frame - stack == CALL_LIMIT - 1) " + failure(ins, "E_CALL_DEPTH", name)
+        yield "{"
+        yield f"    Outcome leaf = leaf{target}({', '.join(args)});"
+        yield "    if (leaf.code) return unwind(stack, frame, leaf.code, leaf.diagnostic);"
+        yield "    result = leaf.value;"
+        yield "}"
+        return
     yield "if (frame == stack + DEPTH - 1) " + failure(ins, "E_CALL_DEPTH", name)
     for param, arg in zip(params, args, strict=True):
         yield f"frame[1].v[{param.id}] = retain({arg});"
@@ -121,13 +142,32 @@ def invoke(ins, name, site, target, params, args):
     yield f"resume{site}:"
 
 
-def call(ins, name, types, site, target, params):
+def call(ins, name, types, site, target, params, direct):
     """Specialize iteration at its call site, keeping state across recursive calls."""
     dst = var(ins.result)
     op, args = ins.op, list(map(var, ins.args))
     if op == "call":
-        yield from invoke(ins, name, site, target, params, args)
+        yield from invoke(ins, name, site, target, params, args, direct)
         yield f"{dst} = result;"
+        return
+
+    # Scalar accumulators need no ownership transfers. Keep both the counter
+    # and accumulator local across direct calls so GCC can use registers.
+    if direct and op in ("repeat", "fold"):
+        if op == "repeat":
+            yield f"if ({args[0]}.n < 0) " + failure(ins, "E_COUNT", name)
+            start, limit, inputs = args[1], f"(size_t){args[0]}.n", ["acc"]
+        else:
+            start, limit = args[0], args[1] + ".obj->len"
+            inputs = ["acc", args[1] + ".obj->items[i]"]
+        yield "{"
+        yield f"    Value acc = {start};"
+        yield f"    for (size_t i = 0; i < {limit}; ++i) {{"
+        yield from invoke(ins, name, site, target, params, inputs, direct)
+        yield "        acc = result;"
+        yield "    }"
+        yield f"    {dst} = acc;"
+        yield "}"
         return
 
     t = types[ins.result.kind]
@@ -151,7 +191,7 @@ def call(ins, name, types, site, target, params):
     yield f"{index} = 0;"
     yield f"loop{site}:"
     yield f"if ({index} >= {limit}) goto done{site};"
-    yield from invoke(ins, name, site, target, params, inputs)
+    yield from invoke(ins, name, site, target, params, inputs, direct)
     if op == "map":
         yield f"{dst}.obj->items[{index}] = result;"
     elif op == "filter":

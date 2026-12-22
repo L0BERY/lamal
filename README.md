@@ -1,39 +1,54 @@
-# A compiled language for code generation by language models
+# lamal
 
-**Version 0.3.1** compiles .p programs into native Linux executables. The [compiler](bin/p) supports all types in the draft specification, including records, variants, Unicode strings, vectors, and arrays. Functions have contracts and built-in tests. Typed holes and checked substitutions support local code generation.
+**lamal 0.4.0** is a compiled language for program generation and local repair by language models. Write pure functions in `.la` files, specify contracts, and compile to native Linux executables. The [compiler](bin/lamal) includes typed holes, checked substitutions, a scalar contract verifier and an optimizing SSA pipeline.
 
-[Patch 0.3.1](docs/release-0.3.md) improves type inference for nested holes, protects existing source files during builds, and reports the path to invalid JSON values. The language syntax and protocol version are unchanged.
+See the [0.4 release guide](docs/release-0.4.md) for migration from `.p`, proof limits and optimization rules. Rename all source files in a project together. Imports keep the same names.
 
 ## Quick start
 
-On Ubuntu or WSL, run the following from the project root. Python 3.12+ and GCC are required. The compiler uses the Python standard library. The resulting binary only needs a compatible system C library.
+On Ubuntu or WSL, run the following from the project root. Python 3.12+ and GCC are required. Normal builds use the Python standard library. The resulting binary only needs a compatible system C library.
 
 ```sh
-./bin/p --version
-./bin/p check examples/v1/order.p
-./bin/p test examples/v1/order.p
+./bin/lamal --version
+./bin/lamal check examples/v1/order.la
+./bin/lamal test examples/v1/order.la
 mkdir -p build
-./bin/p build examples/v1/order.p -O2 -o build/order
+./bin/lamal build examples/v1/order.la -O2 -o build/order
 printf '%s\n' '[[{"price":9,"count":3},{"price":5,"count":1}],50]' | ./build/order
 ```
 
 On success, `check` prints nothing. The `test` command runs 8 tests from two modules. The last command prints `18`, the budget remaining after buying three items at 9 each and one at 5. Arguments are passed as a **JSON array through stdin**. The default entry point is `main`. Use `--entry` to select another function in the root file.
 
+## Verifying contracts
+
+Install the optional solver once, then verify a standalone function or an application with a local library. See the [installation notes](docs/release-0.4.md#prove-a-contract) if your system lacks `ensurepip`.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tools/verify-requirements.txt
+./bin/lamal verify examples/core/clamp.la
+./bin/lamal verify examples/library/main.la
+mkdir -p build
+./bin/lamal build examples/library/main.la -O2 --report -o build/percent
+```
+
+A successful proof covers all valid inputs within the supported scalar profile. `verify` reports a status per function. It replays counterexamples in the reference interpreter. Runtime contracts remain enabled at both optimization levels. The [library example](docs/libraries.md) also explains the proposed package design.
+
 ## Filling an expression
 
 ```sh
-./bin/p interface examples/editor/choose.p
-./bin/p holes examples/editor/choose.p --compact
+./bin/lamal interface examples/editor/choose.la
+./bin/lamal holes examples/editor/choose.la --compact
 mkdir -p build
-printf '> x y\n' | ./bin/p fill examples/editor/choose.p --hole 0 > build/choose.p
-./bin/p test build/choose.p
+printf '> x y\n' | ./bin/lamal fill examples/editor/choose.la --hole 0 > build/choose.la
+./bin/lamal test build/choose.la
 ```
 
 The original file remains unchanged. The checked version is written to stdout. Save it to a separate file. If it has imports, the file must be located alongside its dependencies.
 
 ## Scalar function example
 
-```p
+```lamal
 fn int clamp int x lo hi
 in <= lo hi
 return min hi max lo x
@@ -50,6 +65,9 @@ The function clamps `x` to the interval from `lo` to `hi`. The precondition excl
 
 | Material | Contents |
 |---|---|
+| [Guide 0.4](docs/release-0.4.md) | Formal verification, optimization, migration and build reports |
+| [Libraries](docs/libraries.md) | Local modules today and the proposed package system |
+| [Native benchmark](bench/README.md#native-execution) | Reproducible measurements with GCC and Rust |
 | [Guide 0.3](docs/release-0.3.md) | Composite values, collections, JSON validation, and memory management |
 | [Guide 0.2](docs/release-0.2.md) | Modules, calls, contracts, local generation, and tests |
 | [Guide 0.1](docs/release-0.1.md) | Scalar core and migration from the experiment |
@@ -67,13 +85,13 @@ The function clamps `x` to the interval from `lo` to `hi`. The precondition excl
 
 ## Checking the implementation
 
-The [CI script](tools/ci.sh) runs prototype tests, documentation checks, 61 specification cases, compiler tests, memory checks, native test runs, and the prefix experiment. GCC must support AddressSanitizer and UndefinedBehaviorSanitizer. If Lark and jsonschema are missing, the script installs them with pip into a temporary directory.
+The [CI script](tools/ci.sh) runs prototype tests, documentation checks, 61 specification cases, compiler tests, memory checks, native test runs, and the prefix experiment. GCC must support AddressSanitizer and UndefinedBehaviorSanitizer. If Lark, jsonschema or Z3 are missing, the script installs the test dependencies with pip into a temporary directory.
 
 ```sh
 ./tools/ci.sh
 ```
 
-Contracts are checked at runtime. Formal contract proofs and native IR optimizations are part of the [0.4 plan](docs/compiler.md).
+The [implementation plan](docs/compiler.md) tracks the remaining work toward 1.0.
 
 ## Measuring success
 

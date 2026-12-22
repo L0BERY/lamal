@@ -1,1 +1,1 @@
-"""Tests for the native .p compiler."""
+"""Tests for the native lamal compiler."""

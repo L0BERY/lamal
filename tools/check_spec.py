@@ -1,4 +1,4 @@
-"""Check the draft and optionally run a .p compiler against versioned fixtures."""
+"""Check the draft and optionally run a lamal compiler against versioned fixtures."""
 import argparse
 from collections import Counter
 import json
@@ -62,7 +62,7 @@ def check_docs():
     for path in paths:
         text = path.read_text(encoding="utf-8")
         for fmt, block in re.findall(r"^```(\w*)\n(.*?)^```$", text, re.M | re.S):
-            if fmt == "p":
+            if fmt == "lamal":
                 require(syntax(block) is None, f"{path}: {block}")
             if fmt == "json":
                 obj = json.loads(block)
@@ -88,7 +88,7 @@ def check_docs():
 
 
 def check_examples():
-    paths = sorted((ROOT / "examples").rglob("*.p")) + [ROOT / "experiment" / "clamp.p"]
+    paths = sorted((ROOT / "examples").rglob("*.la")) + [ROOT / "experiment" / "clamp.la"]
     for path in paths:
         require(syntax(path.read_text(encoding="utf-8")) is None, str(path))
     return len(paths)
@@ -114,7 +114,7 @@ def check_cases(cases):
 def run_core():
     with tempfile.TemporaryDirectory() as work:
         binary = Path(work) / "probe"
-        for path in sorted((ROOT / "examples" / "core").glob("*.p")):
+        for path in sorted((ROOT / "examples" / "core").glob("*.la")):
             subprocess.run([sys.executable, ROOT / "experiment" / "probe.py", path, "-o", binary],
                            check=True, timeout=30)
             result = subprocess.run([binary, "--test"], check=True, capture_output=True,
@@ -139,7 +139,7 @@ def invoke(cmd, expected, data=None):
 
 def run_cases(compiler, cases):
     with tempfile.TemporaryDirectory() as work:
-        path = Path(work) / "fixture.p"
+        path = Path(work) / "fixture.la"
         exe = Path(work) / "app"
         for c in cases:
             path.write_bytes(c["source"].encode("utf-8"))
@@ -168,13 +168,13 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--core", action="store_true", help="Compile compatible examples with probe.py")
     cli.add_argument("--compiler", type=Path, help="Run fixtures for the selected release")
-    cli.add_argument("--release", choices=("0.1", "0.2", "0.3", "0.4", "1.0"), default="0.3")
+    cli.add_argument("--release", choices=("0.1", "0.2", "0.3", "0.4", "1.0"), default="0.4")
     args = cli.parse_args()
     cases = json.loads((SPEC / "cases.json").read_text(encoding="utf-8"))
     check_cases(cases)
     files = check_examples()
     docs = check_docs()
-    print(f"syntax: {files} files, {docs['p']} snippets, {len(cases)} fixtures")
+    print(f"syntax: {files} files, {docs['lamal']} snippets, {len(cases)} fixtures")
     print(f"protocol: {docs['json']} JSON snippets, {len(CODES)} diagnostic codes")
     if args.core:
         run_core()

@@ -4,14 +4,14 @@ import re
 import unittest
 
 from tests.support import ROOT, program, tree
-from p.diagnostics import Diagnostic
-from p.format import format_module
-from p.modules import Session
-from p.parser import Parser, parse
-from p.reference import execute
-from p.source import SourceFile
+from lamal.diagnostics import Diagnostic
+from lamal.format import format_module
+from lamal.modules import Session
+from lamal.parser import Parser, parse
+from lamal.reference import execute
+from lamal.source import SourceFile
 from tools.check_spec import DIAGNOSTIC, GRAMMAR, KEYWORDS, syntax
-from p import ops
+from lamal import ops
 
 
 def shape(module):
@@ -50,9 +50,9 @@ class FrontEnd(unittest.TestCase):
 
     def test_grammar_and_format(self):
         self.assertEqual(KEYWORDS, {k for k in ops.KEYWORDS if k.isalpha()})
-        examples = [f.read_text() for f in (ROOT / "examples").rglob("*.p")]
+        examples = [f.read_text() for f in (ROOT / "examples").rglob("*.la")]
         for doc in [ROOT / "README.md", *(ROOT / "docs").glob("*.md")]:
-            examples.extend(re.findall(r"^```p\n(.*?)^```$", doc.read_text(), re.M | re.S))
+            examples.extend(re.findall(r"^```lamal\n(.*?)^```$", doc.read_text(), re.M | re.S))
         examples.extend([
             'use lib type Point int x y fn res int str f lib.X x return (lib.get x)',
             'fn str f return "a\\n\\t\\"#\\\\" # test',
@@ -73,7 +73,7 @@ class FrontEnd(unittest.TestCase):
                 self.assertEqual([t.comments for t in parsed.tokens], [t.comments for t in again.tokens])
 
     def test_recovery(self):
-        parser = Parser(SourceFile("x.p", b"fn int f let int x + 1 return + 2 fn int g return 3"))
+        parser = Parser(SourceFile("x.la", b"fn int f let int x + 1 return + 2 fn int g return 3"))
         module = parser.module(recover=True)
         self.assertEqual(len(parser.errors), 2)
         self.assertEqual(module.declarations[0].children[1].text, "g")
@@ -86,7 +86,7 @@ class FrontEnd(unittest.TestCase):
 
     def test_partial(self):
         err = self.error("fn int choose int x y\nreturn if ? x y\n", "E_HOLE")
-        self.assertEqual(json.loads(err.json(True)), ["E_HOLE", "fixture.p", 32, 33,
+        self.assertEqual(json.loads(err.json(True)), ["E_HOLE", "fixture.la", 32, 33,
                                                       "bool", [0, {"x": "int", "y": "int"}, []]])
         self.error("fn int f return if ? 1 true", "E_TYPE")
         self.error("fn int f return 1 test ?", "E_LITERAL")
@@ -124,9 +124,9 @@ class FrontEnd(unittest.TestCase):
                     self.error(source, case["error"])
                     continue
                 tree(source)
-                if case["since"] > "0.3":
+                if case["since"] > "0.4":
                     continue
-                path = Path("fixture.p")
+                path = Path("fixture.la")
                 if case["phase"] != "run":
                     with self.assertRaises(Diagnostic) as ctx:
                         Session().analyze(path, raw=source.encode())

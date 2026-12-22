@@ -5,12 +5,12 @@ import subprocess
 
 from tests.support import ROOT
 from tests.test_modules import ProjectTest, cli
-from p.backend.c11 import emit_graph
-from p.diagnostics import Diagnostic
-from p.editor import fill
-from p.ir.lower import lower_project
-from p.ir.verify import InvalidIR
-from p.reference import execute
+from lamal.backend.c11 import emit_graph
+from lamal.diagnostics import Diagnostic
+from lamal.editor import fill
+from lamal.ir.lower import lower_project
+from lamal.ir.verify import InvalidIR
+from lamal.reference import execute
 from tools.check_spec import DIAGNOSTIC
 
 
@@ -20,7 +20,7 @@ def canonical(value):
 
 class CompositeValues(ProjectTest):
     def test_examples(self):
-        for path in sorted((ROOT / "examples/v1").glob("*.p")):
+        for path in sorted((ROOT / "examples/v1").glob("*.la")):
             project = self.session.analyze(path)
             count = 0
             for fn in project.functions.values():

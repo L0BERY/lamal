@@ -7,14 +7,15 @@ import tempfile
 import unittest
 
 from tests.support import P, ROOT
-from p.backend.c11 import emit_graph
-from p.diagnostics import Diagnostic
-from p.driver import compile_c
-from p.ir import dump
-from p.ir.lower import lower_project
-from p.ir.verify import InvalidIR
-from p.modules import Session
-from p.reference import execute
+from lamal.backend.c11 import emit_graph
+from lamal.diagnostics import Diagnostic
+from lamal.driver import compile_c
+from lamal.ir import dump
+from lamal.ir.lower import lower_project
+from lamal.ir.optimize import optimize
+from lamal.ir.verify import InvalidIR
+from lamal.modules import Session
+from lamal.reference import execute
 from tools.check_spec import DIAGNOSTIC
 
 
@@ -29,13 +30,13 @@ def cli(*args, data=b"", status=0):
 
 class ProjectTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="граф .p ")
+        temp = tempfile.TemporaryDirectory(prefix="граф .la ")
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
         self.session = Session()
 
     def write(self, name, text):
-        path = self.directory / f"{name}.p"
+        path = self.directory / f"{name}.la"
         path.write_text(text, encoding="utf-8")
         return path
 
@@ -50,9 +51,9 @@ class ProjectTest(unittest.TestCase):
         project = self.session.analyze(path)
         root = project.entry(entry)
         ir = lower_project(project)
-        code = emit_graph(ir, root.qualified)
         exe = self.directory / "тест"
         for opt in ("0", "2"):
+            code = emit_graph(optimize(ir) if opt == "2" else ir, root.qualified, fast=opt == "2")
             compile_c(code, exe, opt)
             for args, expected in cases:
                 with self.subTest(entry=entry, args=args, opt=opt):
@@ -78,7 +79,7 @@ class ProjectTest(unittest.TestCase):
 
 class Graph(ProjectTest):
     def test_examples(self):
-        path = ROOT / "examples/modules/main.p"
+        path = ROOT / "examples/modules/main.la"
         project = self.compare(path, "main", [([0], 0), ([5], 5), ([14], 28), ([-1], "E_IN")])
         self.assertEqual(list(project.units), ["arithmetic", "parity", "main"])
         summary = cli("test", path, "-O2").stdout
@@ -89,7 +90,7 @@ class Graph(ProjectTest):
         self.assertEqual(ir.read_text().count("fn arithmetic.dec "), 1)
 
     def test_direct_and_mutual(self):
-        self.compare(ROOT / "examples/v1/recursive.p", "fact",
+        self.compare(ROOT / "examples/v1/recursive.la", "fact",
                      [([5], 120), ([13], "E_OVERFLOW"), ([-1], "E_IN")])
         path = self.write("mutual", """
             fn int main int n return (a n)
@@ -129,8 +130,8 @@ class Graph(ProjectTest):
         self.compare(path, "main", [([0, 2147483647], "E_DIV_ZERO"),
                                     ([1, 2147483647], "E_OVERFLOW"), ([1, 5], "E_IN")])
         diag = json.loads(cli("run", path, data=b"[0,0]", status=3).stderr)
-        self.assertEqual((diag["file"], diag["fn"]), ("lib.p", "lib.unsafe"))
-        self.assertEqual((self.directory/"lib.p").read_bytes()[diag["start"]:diag["end"]], b"div")
+        self.assertEqual((diag["file"], diag["fn"]), ("lib.la", "lib.unsafe"))
+        self.assertEqual((self.directory/"lib.la").read_bytes()[diag["start"]:diag["end"]], b"div")
 
     def test_last_frame_argument_is_evaluated_before_depth_check(self):
         path = self.write("limit", """
@@ -184,7 +185,7 @@ class Graph(ProjectTest):
                 self.error(src, code)
         self.write("a", "use b fn int get return + 1 true")
         cycle = self.error("use b fn int f return 0", "E_IMPORT_CYCLE")
-        self.assertEqual(cycle.span.file, "a.p")
+        self.assertEqual(cycle.span.file, "a.la")
 
     def test_dependency_tests_order_and_protection(self):
         dep = self.write("a", "fn int f return 1 test 1 test 2")

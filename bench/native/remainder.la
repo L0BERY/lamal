@@ -1,0 +1,10 @@
+fn int step int x
+return mod + * x 17 23 65521
+test 1 40
+test -1 6
+
+fn int main int count seed
+in and >= count 0 and >= seed 0 < seed 65521
+return repeat step count seed
+test 0 42 42
+test 2 1 703

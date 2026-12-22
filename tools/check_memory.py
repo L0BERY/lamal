@@ -8,16 +8,18 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from p.backend.c11 import emit_graph, layout
-from p.ir.lower import lower_project
-from p.modules import Session
+from lamal.backend.c11 import emit_graph, layout
+from lamal.ir.lower import lower_project
+from lamal.ir.optimize import optimize
+from lamal.modules import Session
 
 SOURCE = """
 type Row str label vec int data
+fn int identity int x return x
 fn str suffix str x return concat x "!"
 fn str transform Row r
 in != field label r "in"
-let vec int xs sort field data r
+let vec int xs sort map identity field data r
 assert != field label r "assert"
 let int total sum xs
 let int q div 1 len xs
@@ -102,13 +104,15 @@ def allocation_failures(exe, data, expected):
     raise AssertionError("allocation sweep did not finish")
 
 
-def check(work):
-    path = work / "memory.p"
+def check(work, fast):
+    path = work / "memory.la"
     exe = work / "native"
     session = Session()
     project = session.analyze(path, raw=SOURCE.encode())
     graph = lower_project(project)
-    compile_native(exe, FAULTS + emit_graph(graph, "memory.main"))
+    if fast:
+        graph = optimize(graph)
+    compile_native(exe, FAULTS + emit_graph(graph, "memory.main", fast=fast))
     first = {"label": "я🙂" * 10, "data": [1, 1, -1, 0, 0]}
     for label, numbers, error in [
         ("in", [0], "E_IN"), ("assert", [0], "E_ASSERT"), ("out", [0], "E_OUT"),
@@ -129,22 +133,25 @@ def check(work):
     count += allocation_failures(exe, invalid, (3, "E_INPUT"))
 
     tests = [(name, test) for name, f in project.functions.items() for test in f.tests]
-    compile_native(exe, FAULTS + emit_graph(graph, tests=tests))
+    compile_native(exe, FAULTS + emit_graph(graph, tests=tests, fast=fast))
     count += allocation_failures(exe, b"", (2, "E_TEST", {"passed": 1, "failed": 1}))
 
     for expression in ("push xs 1", "concat xs xs"):
         src = f"fn vec int main vec int xs return {expression}"
         graph = lower_project(session.analyze(path, raw=src.encode()))
-        code = emit_graph(graph, "memory.main")
+        if fast:
+            graph = optimize(graph)
+        code = emit_graph(graph, "memory.main", fast=fast)
         types, _ = layout(graph)
         vector_type = types[graph["memory.main"].inputs[0]]
         compile_native(exe, f"#define VECTOR_TYPE {vector_type}\n#define main native_main\n" + code + SIZE_CHECK)
         require(run(exe), 0, None)
     if not count:
         raise AssertionError("fault injection was inactive")
-    print(f"ASan/LSan/UBSan passed. All 8 runtime errors, E_INPUT, E_TEST, {count} allocation failures.")
+    print(f"ASan/LSan/UBSan passed (optimized={fast}). All 8 runtime errors, E_INPUT, E_TEST, {count} allocation failures.")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
-        check(Path(work))
+        for fast in (False, True):
+            check(Path(work), fast)

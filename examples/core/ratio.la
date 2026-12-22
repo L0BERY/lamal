@@ -1,0 +1,8 @@
+fn int ratio int x y
+in and != y 0 or != x -2147483648 != y -1
+let int q div x y
+return q
+test -5 2 -2
+test 7 3 2
+test -2147483648 1 -2147483648
+test 2147483647 -1 -2147483647

@@ -92,7 +92,7 @@ class Session:
             if name in ordered:
                 continue
             try:
-                dependency = self._read(root.path.with_name(name + ".p"))
+                dependency = self._read(root.path.with_name(name + ".la"))
             except (FileNotFoundError, IsADirectoryError):
                 raise Diagnostic("E_MODULE", ref.span, got=name) from None
             active.add(name)

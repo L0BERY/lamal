@@ -5,10 +5,10 @@ import unittest
 
 from tests.test_modules import cli
 from tests.support import ROOT
-from p.diagnostics import Diagnostic
-from p.editor import fill
-from p.ir.lower import lower_project
-from p.modules import Session
+from lamal.diagnostics import Diagnostic
+from lamal.editor import fill
+from lamal.ir.lower import lower_project
+from lamal.modules import Session
 from tools.check_spec import DIAGNOSTIC
 
 
@@ -17,7 +17,7 @@ class Editing(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.src = self.root / "sample.p"
+        self.src = self.root / "sample.la"
         self.session = Session()
 
     def holes(self, source):
@@ -66,7 +66,7 @@ fn int g int b return (f ?)"""
         self.src.write_bytes(updated)
         hole = json.loads(cli("holes", self.src, "--compact").stdout)
         start = updated.index(b"? +")
-        self.assertEqual(hole, ["E_HOLE", "sample.p", start, start+1, "int", [0, {"x": "int"}, []]])
+        self.assertEqual(hole, ["E_HOLE", "sample.la", start, start+1, "int", [0, {"x": "int"}, []]])
         complete = cli("fill", self.src, "--hole", "0", data=b"x").stdout
         self.src.write_bytes(complete)
         self.assertEqual(cli("holes", self.src).stdout, b"")
@@ -89,7 +89,7 @@ fn int g int b return (f ?)"""
         self.assertEqual(original, self.src.read_bytes())
 
     def test_batch(self):
-        draft = ROOT / "examples/editor/batch.p"
+        draft = ROOT / "examples/editor/batch.la"
         changed = cli("fill", draft, "--batch", data=b'{"2":"- a b","0":"x","1":"y"}').stdout
         self.src.write_bytes(changed)
         self.assertEqual(cli("check", self.src).stdout, b"")
@@ -101,7 +101,7 @@ fn int g int b return (f ?)"""
             self.assertIn(json.loads(proc.stderr)["code"], ["E_PATCH", "E_TYPE"])
 
     def test_import_context_and_snapshot(self):
-        dep = self.root / "helpers.p"
+        dep = self.root / "helpers.la"
         dep.write_text("fn int inc int a return + 1 a test 3 4")
         self.src.write_text("use helpers fn int main int x in >= x 0 "
                             "let int tmp 777 return (helpers.inc ?) out >= result x test 2 3")
@@ -125,11 +125,11 @@ fn int g int b return (f ?)"""
 
     def test_incomplete_dependency_and_build(self):
         self.src.write_text("use dep fn int main return ?")
-        dep = self.root / "dep.p"
+        dep = self.root / "dep.la"
         dep.write_text("fn int foo return ?")
         for cmd in ("holes", "interface", "check", "test"):
             problem = json.loads(cli(cmd, self.src, status=1).stderr)
-            self.assertEqual((problem["code"], problem["file"]), ("E_HOLE", "dep.p"))
+            self.assertEqual((problem["code"], problem["file"]), ("E_HOLE", "dep.la"))
         dep.write_text("fn int foo return 42")
         exe = self.root / "app"
         result = cli("build", self.src, "-o", exe, status=1)
@@ -139,7 +139,7 @@ fn int g int b return (f ?)"""
         self.assertEqual(json.loads(cli("holes", self.src, status=1).stderr)["code"], "E_TYPE")
 
     def test_equivalent_type_invalid_logic(self):
-        draft = ROOT / "examples/editor/choose.p"
+        draft = ROOT / "examples/editor/choose.la"
         self.src.write_bytes(cli("fill", draft, "--hole", "0", data=b"< x y").stdout)
         self.assertEqual(json.loads(cli("test", self.src, status=2).stderr)["got"], {"error": "E_OUT"})
         self.src.write_bytes(cli("fill", draft, "--hole", "0", data=b"> x y").stdout)

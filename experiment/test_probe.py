@@ -9,7 +9,7 @@ from measure import CASES, variants
 from probe import Compiler, Invalid, compile_native
 
 
-CLAMP = Path(__file__).with_name("clamp.p").read_text()
+CLAMP = Path(__file__).with_name("clamp.la").read_text()
 
 
 class ProbeTests(unittest.TestCase):

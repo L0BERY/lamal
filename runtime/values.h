@@ -1,4 +1,4 @@
-/* C11 support for native .p values. Each slot and each container element owns
+/* C11 support for native lamal values. Each slot and each container element owns
    one reference. Helpers borrow arguments and return an owned value. */
 #include <inttypes.h>
 #include <stdbool.h>

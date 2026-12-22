@@ -15,7 +15,7 @@ class Driver(unittest.TestCase):
         work = tempfile.TemporaryDirectory(prefix="проверка p ")
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
-        self.src = self.root / "программа.p"
+        self.src = self.root / "программа.la"
         self.exe = self.root / "бинарный файл"
 
     def invoke(self, *args, status=0, data=b"", native=False, gcc=True, compact=False):
@@ -72,7 +72,7 @@ class Driver(unittest.TestCase):
         self.assertEqual(self.invoke("test", self.src).stdout, b'{"passed":0,"failed":0}\n')
 
     def test_exact_filename(self):
-        self.src = self.root / 'имя"??!\\name.p'
+        self.src = self.root / 'имя"??!\\name.la'
         self.src.write_text("fn int main return div 2 0")
         diag = json.loads(self.invoke("run", self.src, data=b"[]", status=3).stderr)
         self.assertEqual(diag["file"], self.src.name)
@@ -80,7 +80,7 @@ class Driver(unittest.TestCase):
 
     def test_examples(self):
         for folder in ("core", "scalar"):
-            for source in (ROOT / "examples" / folder).glob("*.p"):
+            for source in (ROOT / "examples" / folder).glob("*.la"):
                 for opt in ("-O0", "-O2"):
                     summary = json.loads(self.invoke("test", source, opt).stdout)
                     self.assertEqual(summary, {"passed": source.read_text().count("\ntest "), "failed": 0})
@@ -103,7 +103,7 @@ class Driver(unittest.TestCase):
         failed = self.invoke("build", self.src, "-o", self.exe, gcc=False, status=70)
         self.assertEqual(json.loads(failed.stderr)["code"], "E_BACKEND")
         self.assertEqual(self.exe.read_bytes(), b"keep")
-        link = self.root / "link.p"
+        link = self.root / "link.la"
         link.symlink_to(self.src)
         hard = self.root / "hard"
         os.link(self.src, hard)
@@ -131,7 +131,7 @@ class Driver(unittest.TestCase):
 
     def test_existing_unrelated_source_is_protected(self):
         self.src.write_text("fn int main return 3")
-        other = self.root / "other.p"
+        other = self.root / "other.la"
         original = b"fn int twice int a return + a a"
         for flags in ((), ("--emit", "ir"), ("--emit", "c")):
             with self.subTest(flags=flags):
