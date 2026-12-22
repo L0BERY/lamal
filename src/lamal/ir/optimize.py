@@ -4,7 +4,7 @@ import operator
 
 from . import Block, Branch, Instruction, Jump, Return, Value
 from .verify import verify
-from ..ops import INTEGER_BOUNDS
+from ..ops import FLOATS, INTEGER_BOUNDS
 
 PURE = {"+": operator.add, "-": operator.sub, "*": operator.mul, "min": min, "max": max,
         "==": operator.eq, "!=": operator.ne, "<": operator.lt, "<=": operator.le,
@@ -13,6 +13,9 @@ PURE = {"+": operator.add, "-": operator.sub, "*": operator.mul, "min": min, "ma
 
 def fold(ins, constants):
     if ins.op == "const" or not all(a.id in constants for a in ins.args):
+        return ins
+    # Keep floating-point rounding and failure checks at the original node.
+    if ins.result and (ins.result.kind in FLOATS or any(a.kind in FLOATS for a in ins.args)):
         return ins
     args = [constants[a.id] for a in ins.args]
     if ins.op in PURE:

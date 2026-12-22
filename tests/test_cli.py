@@ -91,7 +91,7 @@ class Driver(unittest.TestCase):
                     self.assertEqual(proc.returncode, 70)
                     self.assertEqual(json.loads(proc.stderr)["code"], "E_IO")
             # Force an intermediate write before the final flush.
-            self.src.write_text("\n".join(f"fn int f{i} return ?" for i in range(1000)))
+            self.src.write_text("\n".join(f"fn int draft{i} return ?" for i in range(1000)))
             proc = subprocess.run([P, "holes", self.src], stdout=stream,
                                   stderr=subprocess.PIPE, timeout=10)
             self.assertEqual(proc.returncode, 70)

@@ -8,7 +8,7 @@ from .syntax import Module, Node, Token
 DECL = {"use", "type", "fn"}
 SECTION = {"in", "let", "assert", "return", "out", "test"}
 TYPE_START = set(TYPE_FORMS) | {"CLASS", "QCLASS"}
-ATOM = {"NAME", "NUMBER", "STRING", "true", "false", "result", "?"}
+ATOM = {"NAME", "NUMBER", "REAL", "STRING", "true", "false", "result", "?"}
 EXPR_START = ATOM | set(FORMS) | {"(", "[", "match"}
 
 

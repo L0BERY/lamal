@@ -1,10 +1,12 @@
 """Static checking of declarations, expressions, contracts and examples."""
 import json
 
+from . import floating
 from .constraints import Constraints, mismatch
 from .declarations import Records, groups, interval, number, size
 from .diagnostics import Diagnostic, RUN_CODES
-from .ops import ARITHMETIC, ORDER, LOGICAL, EQUALITY, HIGHER, INTEGERS, SEQUENCES
+from .ops import (ARITHMETIC, ORDER, LOGICAL, EQUALITY, HIGHER, INTEGERS, FLOATS,
+                  NUMBERS, SEQUENCES, valid_hex)
 from .syntax import Module, Node
 from .types import Compound, Example, Expr, Program, Signature, Step, Symbol, Variable, tag
 
@@ -43,10 +45,21 @@ def signatures(module, records):
     return result
 
 
+def real(node, kind, span):
+    try:
+        return Expr("const", kind, span, value=floating.literal(kind, node.text))
+    except OverflowError:
+        raise Diagnostic("E_RANGE", node.span) from None
+
+
 def check_constant(node):
-    if node.tag == "atom" and node.token.kind in {"NUMBER", "STRING", "true", "false"}:
+    if node.tag == "atom" and node.token.kind in {"NUMBER", "REAL", "STRING", "true", "false"}:
         return
     if node.text in INTEGERS and node.children[0].token.kind == "NUMBER":
+        return
+    if node.text in FLOATS and node.children[0].token.kind in {"NUMBER", "REAL"}:
+        return
+    if node.text == "bytes" and node.children[0].token.kind == "STRING":
         return
     if node.tag in {"vec", "array", "construct"}:
         items = node.children[2 if node.tag == "array" else 1:]
@@ -70,7 +83,7 @@ def construct(op, kind, args):
 
 def constant(expr):
     if expr.op == "const":
-        return expr.value
+        return list(bytes.fromhex(expr.value)) if expr.kind == "bytes" else expr.value
     return construct(expr.op, expr.kind, [constant(c) for c in expr.args])
 
 
@@ -118,6 +131,8 @@ class Checker:
             return self.constraints.add(node, expected, self.scope)
         if node.token.kind == "NUMBER":
             return Expr("const", "int", span, value=number(node))
+        if node.token.kind == "REAL":
+            return real(node, "f64", span)
         if node.token.kind == "STRING":
             return Expr("const", "str", span, value=json.loads(op))
         if op in ("true", "false"):
@@ -140,17 +155,29 @@ class Checker:
             arity(target, len(items), len(inputs))
             args = tuple(self.expression(item, t) for item, t in zip(items, inputs))
             return Expr("call" if key else "record", kind, target.span, args, key)
-        if op in INTEGERS:
+        if op == "bytes":
+            if parts[0].token.kind == "STRING":
+                text = json.loads(parts[0].text)
+                if not valid_hex(text):
+                    raise Diagnostic("E_LITERAL", parts[0].span, exp="lowercase hex byte pairs")
+                return Expr("const", "bytes", span, value=text)
+            x = self.expression(parts[0])
+            self.constraints.require(x, x.kind, SEQUENCES, "u8")
+            return Expr("to_bytes", "bytes", span, (x,))
+        if op in NUMBERS:
+            if op in FLOATS and parts[0].token.kind in {"NUMBER", "REAL"}:
+                return real(parts[0], op, span)
             # Parse typed literals directly, without passing through int32.
             if parts[0].token.kind == "NUMBER":
                 return Expr("const", op, span, value=number(parts[0], op))
             x = self.expression(parts[0])
-            self.constraints.require(x, x.kind, INTEGERS)
+            self.constraints.require(x, x.kind, NUMBERS)
             return Expr("cast", op, span, (x,))
         if op in ARITHMETIC | ORDER:
-            hint = expected if op in ARITHMETIC and expected in INTEGERS else None
+            allowed = INTEGERS if op == "mod" else NUMBERS
+            hint = expected if op in ARITHMETIC and expected in allowed else None
             x = self.expression(parts[0], hint)
-            self.constraints.require(x, x.kind, INTEGERS)
+            self.constraints.require(x, x.kind, allowed)
             y = self.expression(parts[1], x.kind)
             return Expr(op, x.kind if op in ARITHMETIC else "bool", span, (x, y))
         if op in LOGICAL:
@@ -271,22 +298,24 @@ class Checker:
         allowed = SEQUENCES
         hint = None
         if op in {"len", "at"}:
-            allowed = SEQUENCES | {"str"}
+            allowed = SEQUENCES | {"str", "bytes"}
         elif op == "concat":
-            allowed = {"vec", "str"}
-        elif op in {"push", "fix"}:
+            allowed = {"vec", "str", "bytes"}
+        elif op == "push":
+            allowed = {"vec", "bytes"}
+        elif op == "fix":
             allowed = {"vec"}
         elif op == "to_vec":
-            allowed = {"array"}
+            allowed = {"array", "bytes"}
         if op in {"push", "concat", "sort"} and tag(expected) in allowed:
             hint = expected
         if op == "fix":
             n = size(parts[0])
         x = self.expression(parts[int(op == "fix")], hint)
-        want = expected if op == "sum" and expected in INTEGERS else None
+        want = expected if op == "sum" and expected in NUMBERS else None
         item = self.constraints.require(x, x.kind, allowed, want)
         if op in {"sum", "sort"}:
-            self.constraints.require(x, item, INTEGERS)
+            self.constraints.require(x, item, NUMBERS)
         args = (x,)
         if op == "sum":
             result = item

@@ -20,6 +20,8 @@ def layout(functions):
             item = pending.pop()
             if item not in types:
                 types[item] = len(types)
+                if item == "bytes":
+                    pending.append("u8")
                 if isinstance(item, Compound):
                     pending.extend(reversed(item.items))
 
@@ -42,6 +44,8 @@ def descriptors(types):
             ids = ", ".join(str(types[k]) for k in t.items)
             fields.extend([f".count={len(t.items)}", f".names=(const char *const[]){{{keys}}}",
                            f".fields=(const int[]){{{ids}}}"])
+        elif t == "bytes":
+            fields.append(f".a={types['u8']}")
         elif tag(t) == "range":
             fields.extend([f".lo={t.numbers[0]}LL", f".hi={t.numbers[1]}LL"])
         elif isinstance(t, Compound):

@@ -22,7 +22,7 @@ class Instruction:
     result: Value | None
     span: Span
     failures: tuple[str, ...] = ()
-    literal: int | bool | str | None = None
+    literal: int | float | bool | str | None = None
     callee: str | None = None
 
 

@@ -2,7 +2,7 @@
 from graphlib import CycleError, TopologicalSorter
 
 from .diagnostics import Diagnostic
-from .ops import INTEGERS, INTEGER_BOUNDS
+from .ops import NUMBERS, INTEGER_BOUNDS
 from .types import Compound
 
 
@@ -29,7 +29,7 @@ def interval(lo, hi):
 
 def annotation(node, resolve):
     op, items = node.text, node.children
-    if op in INTEGERS or op in ("bool", "str"):
+    if op in NUMBERS or op in ("bool", "str", "bytes"):
         return op
     if op == "range":
         return interval(*items)

@@ -86,9 +86,9 @@ class Verification(ProjectTest):
                    "counterexample", "E_OUT")
 
     def test_depth_limit(self):
-        chain = " ".join(f"fn int f{i} return (f{i+1})" for i in range(1023))
-        self.prove(chain + " fn int f1023 return 1 fn int main return (f1)", "proved")
-        self.prove(chain + " fn int f1023 return 1 fn int main return (f0)",
+        chain = " ".join(f"fn int step{i} return (step{i+1})" for i in range(1023))
+        self.prove(chain + " fn int step1023 return 1 fn int main return (step1)", "proved")
+        self.prove(chain + " fn int step1023 return 1 fn int main return (step0)",
                    "counterexample", "E_CALL_DEPTH")
 
     def test_unknown_and_limits(self):

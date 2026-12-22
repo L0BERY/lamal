@@ -165,6 +165,8 @@ The result is `32`. Try changing a price to `101` to see how the program reports
 |---|---|
 | Pure functions and immutable values | Reproduce a failure from the source and its JSON arguments. |
 | [Checked integers](examples/v1/integers.la) | Use `int`, `i64`, `u8`, `u32` and `u64`. Arithmetic and conversions report overflow at the operation that caused it, even in optimized builds. |
+| [Floating-point arithmetic](docs/language.md#floating-point-precision) | Use finite `f32` and `f64` values. Each operation rounds to its declared precision, including in [contract proofs](docs/protocol.md#floating-point-contracts). |
+| [Binary data](examples/v1/precision.la) | Write `bytes "00ff"` for two octets. Pack and unpack `u8` collections and exchange binary values as JSON arrays. |
 | Records, pairs, ranges, `opt` and `res` | Express valid inputs, missing values and recoverable errors in the type system. |
 | Strings, arrays and vectors | Process Unicode text and collections with `map`, `filter`, `fold`, `find` and `sort`. |
 | Local modules | Import a neighboring `limits.la` with `use limits` and call `(limits.clamp x 0 100)`. |

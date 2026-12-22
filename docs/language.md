@@ -4,7 +4,7 @@
 
 [Grammar](../spec/language.lark) · [Interface and diagnostics](protocol.md) · [Examples](../examples) · [Compiler plan](compiler.md)
 
-The 0.5.0 development compiler adds four fixed-width integer types to the [0.4 language](release-0.4.md). The new names `i64`, `u8`, `u32` and `u64` are reserved. Rename any older identifiers that use these names.
+The 0.5.0 development compiler adds fixed-width integers, floating-point values and byte sequences to the [0.4 language](release-0.4.md). The new names `i64`, `u8`, `u32`, `u64`, `f32`, `f64` and `bytes` are reserved. Rename any older identifiers that use these names.
 
 ## 1. Purpose and scope
 
@@ -49,6 +49,7 @@ Each fragment was measured separately without LF using the experiment's vocabula
 - Tokens require at least one separator except adjacent to `(`, `)`, `[`, and `]`. Thus `+ x 1` is valid, while `+x 1` and `x+1` produce `E_LEX`. `-2` is one integer literal; `- 2 1` is subtraction. A dot within a qualified name belongs to the token.
 - Value, field, function, and module names match `[a-z][a-z0-9_]*`. Record names match `[A-Z][a-zA-Z0-9]*`. Names are case-sensitive. All quoted alphabetic terminals in the grammar are reserved, including `result`, in both parts of a qualified name.
 - An integer is `0` or an optional minus sign followed by decimal digits beginning with 1–9. `+1`, `01`, `-0`, and digit separators are forbidden. An unprefixed integer has type `int`. A typed literal uses the range of its explicit prefix. A literal outside its range produces `E_RANGE`.
+- A floating-point literal contains a fraction, an exponent or both. Its grammar is `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?` with at least one of the last two groups present. Examples include `-0.0`, `0.125`, `1e3` and `-2.5E-4`. Leading plus signs, `.5` and `1.` are invalid. An unprefixed floating-point literal has type `f64`.
 - Strings use double quotes. Literal Unicode scalar values are allowed except U+0000–U+001F, double quote, and backslash. Exactly five escapes are supported: escaped double quote, escaped backslash, newline, carriage return, and tab. Unicode normalization is not performed.
 - `?` occupies one expression during editing. It produces `E_HOLE` in a complete source file. It is syntactically invalid in a type, name, or numeric type parameter.
 
@@ -126,6 +127,9 @@ In the tables, `A`, `B`, `E`, and `T` denote arbitrary concrete types. `N`, `L`,
 | `u8` | Unsigned integer from 0 to 255 |
 | `u32` | Unsigned integer from 0 to 4,294,967,295 |
 | `u64` | Unsigned integer from 0 to 18,446,744,073,709,551,615 |
+| `f32` | Finite IEEE 754 binary32, 24 bits of significand precision |
+| `f64` | Finite IEEE 754 binary64, 53 bits of significand precision |
+| `bytes` | Immutable sequence of octets from 0 through 255 |
 | `bool` | `true` or `false` |
 | `str` | Sequence of Unicode scalar values from the decoded string literal alphabet |
 | `range L H` | Integer in the inclusive interval, with `L <= H` |
@@ -140,14 +144,14 @@ Composite types are equal when their constructors, numeric parameters, and corre
 
 ### Expression type inference
 
-- For `+ a b`, both operands must have the same integer type. The result has that type. Adding `1` to a `u8` requires `+ x u8 1`.
+- For `+ a b`, both operands must have the same numeric type. The result has that type. Adding one to a `u8` requires `+ x u8 1`, and adding one to an `f32` requires `+ x f32 1`.
 - For `if c a b`, `c` must be `bool` and the branches must have equal types. Even statically unreachable branches are checked.
 - Function declarations and field types are resolved from the symbol table. Every occurrence of a metavariable in an operation signature must agree.
 - Complete expressions are typed bottom up. The editor also propagates expected types top down. Uncertainty introduced by `?` is permitted only in the editor.
 
 ## 6. Scalar operations and branching
 
-Here `I` stands for one of `int`, `i64`, `u8`, `u32`, or `u64`. A type before a decimal literal sets its width directly, so `u64 18446744073709551615` is valid. A type before another integer expression converts its value after evaluating it. A failed conversion produces `E_OVERFLOW` at the conversion. The distinction matters for `u8 256` (static `E_RANGE`) and `u8 + 255 1` (runtime `E_OVERFLOW`). Use `wide` to convert a `range` to `int` first. Bounds, sizes, indices and repetition counts remain `int`.
+Here `I` stands for one of `int`, `i64`, `u8`, `u32`, or `u64`. `D` stands for any one integer or floating-point type. An integer type before an integer literal sets its width directly, so `u64 18446744073709551615` is valid. A type before another numeric expression converts its value after evaluating it. A failed conversion produces `E_OVERFLOW` at the conversion. The distinction matters for `u8 256` (static `E_RANGE`) and `u8 + 255 1` (runtime `E_OVERFLOW`). Use `wide` to convert a `range` to `int` first. Bounds, sizes, indices and repetition counts remain `int`.
 
 ```lamal
 fn u64 product u32 x y
@@ -157,11 +161,11 @@ test u32 4294967295 u32 2 u64 8589934590
 
 | Form | Result | Rule |
 |---|---|---|
-| `+ x y`, `- x y`, `* x y` | `I` | Both operands have type `I`. Each result is checked for overflow |
-| `div x y` | `I` | Divide two values of type `I`, truncating toward zero |
+| `+ x y`, `- x y`, `* x y` | `D` | Both operands have type `D`. Each result is checked for overflow |
+| `div x y` | `D` | Integer division truncates toward zero. Floating-point division rounds to the operand format |
 | `mod x y` | `I` | Remainder of two values of type `I`. A nonzero remainder has the sign of `x` |
-| `min x y`, `max x y` | `I` | Smaller or larger of two values of type `I` |
-| `< x y`, `<= x y`, `> x y`, `>= x y` | `bool` | Compare two values of the same integer type |
+| `min x y`, `max x y` | `D` | Smaller or larger of two values of type `D` |
+| `< x y`, `<= x y`, `> x y`, `>= x y` | `bool` | Compare two values of the same numeric type |
 | `== x y`, `!= x y` | `bool` | Structural equality or inequality of values of the same type |
 | `not b`, `and a b`, `or a b` | `bool` | Boolean operands; `and` and `or` short-circuit |
 | `if c x y` | `T` | Evaluate only `x` when `c` is true, otherwise only `y` |
@@ -169,7 +173,29 @@ test u32 4294967295 u32 2 u64 8589934590
 | `fit L H x` | `opt range L H` | Convert an `int`; return no value if it is outside the bounds |
 | `wide x` | `int` | Explicitly widen any range value |
 
-Arithmetic is defined over mathematical integers with a bounds check at each node. A result outside its type produces `E_OVERFLOW`, including unsigned subtraction below zero. A zero divisor in `div` or `mod` produces `E_DIV_ZERO`. For both signed types, dividing the minimum value by −1 overflows and taking its remainder by −1 gives zero. For example, `div -7 3` yields `-2` and `mod -7 3` yields `-1`.
+Integer arithmetic uses mathematical integers with a bounds check at each node. A result outside its type produces `E_OVERFLOW`, including unsigned subtraction below zero. A zero divisor in `div` or `mod` produces `E_DIV_ZERO`. For both signed types, dividing the minimum value by −1 overflows and taking its remainder by −1 gives zero. For example, `div -7 3` yields `-2` and `mod -7 3` yields `-1`. The `mod` operation accepts only integers.
+
+### Floating-point precision
+
+The compiler rounds an explicit floating-point literal directly to its declared format. Both `f32 1` and `f32 1.0` represent one. For a literal exactly halfway between two representable values, the value with an even low significand bit wins. This **round-to-nearest, ties-to-even** rule also applies to every arithmetic node, every partial sum, integer-to-float conversions and narrowing from `f64` to `f32`. Widening an `f32` to `f64` preserves its exact value. Float-to-integer conversions truncate toward zero, then check the target bounds.
+
+| Property | `f32` | `f64` |
+|---|---|---|
+| All consecutive integers through | 2²⁴ | 2⁵³ |
+| Gap from 1 to the next greater value | 2⁻²³ | 2⁻⁵² |
+| Smallest positive subnormal | 2⁻¹⁴⁹ | 2⁻¹⁰⁷⁴ |
+| Largest finite value | (2 − 2⁻²³) × 2¹²⁷ | (2 − 2⁻⁵²) × 2¹⁰²³ |
+
+Subnormals are retained. Results that round to zero become positive zero, including `-0.0`. Division by either spelling of zero produces `E_DIV_ZERO`, even for zero divided by zero. NaN and infinities are outside the language. A nonfinite result after rounding produces `E_RANGE` for a literal, `E_INPUT` for a JSON number or `E_OVERFLOW` during evaluation. Optimizations preserve the order of operations and every rounding step. In `+ * x y z`, the product rounds before the addition.
+
+Equality compares the stored values exactly, including in composite values, contracts and built-in tests. For example, `+ 0.1 0.2` is `0.30000000000000004`. A contract that needs a tolerance can specify an interval explicitly. The [precision examples](../examples/v1/precision.la) illustrate exact equality and [formal verification](protocol.md#5-formal-verification).
+
+```lamal
+fn f32 rounded
+return + f32 16777216 f32 1
+out == result f32 16777216
+test f32 16777216
+```
 
 Composite comparisons require matching variant tags, lengths, and corresponding components. Element and code-point order matter. Addresses and storage representation are unobservable. In `and false b` and `or true b`, the right operand is not evaluated.
 
@@ -212,22 +238,32 @@ test err int str "empty" 0
 
 ## 8. Strings and sequences
 
+The type `bytes` holds arbitrary binary data, including zero and invalid UTF-8. Write `bytes "00ff80"` for three octets and `bytes ""` for the empty sequence. The string token in this literal must contain lowercase hexadecimal pairs with no separators. Invalid pairs produce `E_LITERAL`. A string variable cannot be converted to `bytes`. Use `bytes xs` to pack a `vec u8` or `array N u8`. Use `to_vec b` to unpack a byte sequence into `vec u8` for operations such as `map` and `fold`.
+
+```lamal
+fn bytes packet bytes body
+return concat bytes "00ff" body
+test bytes "0080" bytes "00ff0080"
+```
+
 `[vec int]` is an empty vector. `[array 2 str "ab" "я"]` is an array of two strings. All elements of `[vec T …]` or `[array N T …]` have the declared type. An array length mismatch produces static error `E_LENGTH`. Each element expression is evaluated once, left to right.
 
 In the table, `S T` means `vec T` or `array N T`. The same `S` in the result preserves the container kind and array length. `f` is a function name, possibly qualified, whose full signature is checked. There are no anonymous functions or variable captures.
 
 | Expression | Input | Result and rule |
 |---|---|---|
-| `len xs` | `S T` or `str` | `int`, number of elements or Unicode scalar values |
+| `len xs` | `S T`, `bytes` or `str` | `int`, number of elements, octets or Unicode scalar values |
 | `at xs i` | `S T`, `int` | `opt T`, zero-based index; return `none T` if `i < 0` or `i >= len xs` |
 | `at text i` | `str`, `int` | `opt str`, containing one scalar value on success |
+| `at b i` | `bytes`, `int` | `opt u8`, empty for an out-of-bounds index |
+| `push b x` | `bytes`, `u8` | `bytes` with one octet appended |
 | `push xs x` | `vec T`, `T` | `vec T` with the element appended |
-| `concat a b` | Two `vec T` values or two strings | Same type, with `a` followed by `b` |
+| `concat a b` | Two `vec T` values, two byte sequences or two strings | Same type, with `a` followed by `b` |
 | `to_vec xs` | `array N T` | `vec T` with the same elements |
 | `fix N xs` | `N >= 0`, `vec T` | `opt array N T`, successful only on an exact length match |
 | `zip xs ys` | Sequences of `A` and `B` of either kind | `vec pair A B`, stopping at the shorter sequence |
-| `sum xs` | `S I` | `I`, checked left-to-right addition starting at zero in the element type |
-| `sort xs` | `S I` | `S I` in nondecreasing order |
+| `sum xs` | `S D` | `D`, checked left-to-right addition starting at zero in the element type |
+| `sort xs` | `S D` | `S D` in nondecreasing order |
 | `map f xs` | `f(T) → B`, `S T` | `S B`, call `f` for each element |
 | `filter f xs` | `f(T) → bool`, `S T` | `vec T`, retaining matching elements in order |
 | `find f xs` | `f(T) → bool`, `S T` | `opt T`, stop at the first match |
@@ -289,7 +325,7 @@ test -1 1 fails E_ASSERT
 test 6 -2 fails E_OUT
 ```
 
-A test constant is an integer, Boolean, or string literal, `bound`, or a tree of record, array, vector, `pair`, `some`, `none`, `ok`, and `err` constructors containing only constants. References, function calls, arbitrary operations, and `?` are forbidden. Arity is checked first (`E_ARITY`), then constant validity (`E_LITERAL`), then types. Only runtime codes listed in the [protocol](protocol.md) are allowed after `fails`.
+A test constant is a numeric, Boolean, string or byte literal, `bound`, or a tree of record, array, vector, `pair`, `some`, `none`, `ok`, and `err` constructors containing only constants. References, conversions of expressions, function calls, arbitrary operations, and `?` are forbidden. Arity is checked first (`E_ARITY`), then constant validity (`E_LITERAL`), then types. Only runtime codes listed in the [protocol](protocol.md) are allowed after `fails`.
 
 The compiler checks tests during normal builds. `test` runs each separately with an empty call stack. Success requires structural equality of the result or an exact match of the first error code, including errors from nested calls. A mismatch produces `E_TEST`. Built-in tests do not replace external tests that the model cannot modify.
 
@@ -299,7 +335,7 @@ Each function observes only its arguments and explicitly named dependencies. Fun
 
 The guarantee covers the value or first error for the same semantics version, source of every module, entry point, and typed arguments. Error locations are preserved. A working environment and sufficient resources are assumed. OS failures, external timeouts, and memory exhaustion are environmental failures and cannot count as successful `fails` tests. Bitwise reproducibility of executables is a separate build concern.
 
-Version 1.0 has no floating-point numbers, external calls from pure code, or parallel operations with observable ordering. Basic I/O is defined by the [external wrapper](protocol.md). File and network extensions require a separate protocol with explicit requests and responses.
+Version 1.0 excludes external calls from pure code and parallel operations with observable ordering. Basic I/O is defined by the [external wrapper](protocol.md). File and network extensions require a separate protocol with explicit requests and responses.
 
 ## 12. Canonical formatting
 

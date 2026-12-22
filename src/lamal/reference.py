@@ -1,8 +1,9 @@
 """Independent tree interpreter for differential testing, never used for codegen."""
+from . import floating
 from .diagnostics import Diagnostic
-from .ops import INTEGER_BOUNDS, MAX_INT, HIGHER, valid_string
+from .ops import FLOATS, INTEGER_BOUNDS, MAX_INT, HIGHER, valid_string
 from .types import CALL_LIMIT, Expr, Program, tag
-from .check import construct
+from .check import constant, construct
 
 
 def validate(value, kind, path):
@@ -17,10 +18,16 @@ def validate(value, kind, path):
             if type(v) is int and lo <= v <= hi:
                 parent[key] = v
                 continue
+        elif op in FLOATS and type(v) in (float, int):
+            try:
+                parent[key] = floating.rounded(op, v)
+                continue
+            except (OverflowError, ValueError):
+                pass
         elif (op == "bool" and type(v) is bool) or (op == "str" and valid_string(v)):
             parent[key] = v
             continue
-        elif op in ("vec", "array", "pair") and isinstance(v, list):
+        elif op in ("vec", "array", "pair", "bytes") and isinstance(v, list):
             length = len(v)
             if op == "array":
                 length = t.numbers[0]
@@ -29,7 +36,7 @@ def validate(value, kind, path):
             if len(v) == length <= MAX_INT:
                 parent[key] = items = [None] * length
                 for i in reversed(range(length)):
-                    child = t.items[i if op == "pair" else 0]
+                    child = "u8" if op == "bytes" else t.items[i if op == "pair" else 0]
                     pending.append((v[i], child, f"{where}/{i}", items, i))
                 continue
         elif op == "record" and isinstance(v, dict) and v.keys() == set(t.fields):
@@ -100,7 +107,9 @@ def _iterate(expr, args):
 def _eval(expr: Expr, env, check):
     op = expr.op
     if op == "const":
-        return expr.value
+        if check and expr.kind == "bytes":
+            check(len(expr.value) // 2)
+        return constant(expr)
     if op == "ref":
         return env[expr.value.uid]
     if op in HIGHER | {"call", "pair", "record", "none", "some", "ok", "err", "array", "vec"}:
@@ -131,9 +140,15 @@ def _eval(expr: Expr, env, check):
         return {"some": x} if lo <= x <= hi else {"none": True}
     if op == "fix":
         return {"some": x} if len(x) == expr.kind.items[0].numbers[0] else {"none": True}
-    if op in ("wide", "to_vec"):
+    if op in ("wide", "to_vec", "to_bytes"):
         return x
     if op == "cast":
+        if expr.kind in FLOATS:
+            try:
+                return floating.rounded(expr.kind, x)
+            except OverflowError:
+                raise Diagnostic("E_OVERFLOW", expr.span) from None
+        x = int(x)
         lo, hi = INTEGER_BOUNDS[expr.kind]
         if not lo <= x <= hi:
             raise Diagnostic("E_OVERFLOW", expr.span)
@@ -145,6 +160,11 @@ def _eval(expr: Expr, env, check):
     if op == "len":
         return len(x)
     if op == "sum":
+        if expr.kind in FLOATS:
+            acc = 0.0
+            for item in x:
+                acc = float_operation(expr, "+", acc, item)
+            return acc
         lo, hi = INTEGER_BOUNDS[expr.kind]
         acc = 0
         for item in x:
@@ -161,6 +181,8 @@ def _eval(expr: Expr, env, check):
     if op == "not":
         return not x
     y = yield from _eval(expr.args[1], env, check)
+    if expr.kind in FLOATS and op in floating.OPERATIONS:
+        return float_operation(expr, op, x, y)
     match op:
         case "at": return {"some": x[y]} if 0 <= y < len(x) else {"none": True}
         case "push" | "concat":
@@ -197,6 +219,15 @@ def _eval(expr: Expr, env, check):
     if not lo <= value <= hi:
         raise Diagnostic("E_OVERFLOW", expr.span)
     return value
+
+
+def float_operation(expr, op, x, y):
+    try:
+        return floating.arithmetic(expr.kind, op, x, y)
+    except OverflowError:
+        raise Diagnostic("E_OVERFLOW", expr.span) from None
+    except ZeroDivisionError:
+        raise Diagnostic("E_DIV_ZERO", expr.span) from None
 
 
 def _frame(program: Program, args, check):

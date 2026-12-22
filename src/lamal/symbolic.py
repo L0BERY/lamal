@@ -1,7 +1,8 @@
 """Typed SMT values for the contract verifier. Sequences have a logical length."""
 from itertools import count
+import struct
 
-from .ops import INTEGER_BOUNDS, MAX_INT, MIN_INT
+from .ops import FLOATS, INTEGER_BOUNDS, MAX_INT, MIN_INT
 from .types import tag
 
 try:
@@ -19,7 +20,20 @@ def bounded(value, lo=MIN_INT, hi=MAX_INT):
 
 
 def item_type(kind):
+    if kind == "bytes":
+        return "u8"
     return "codepoint" if kind == "str" else kind.items[0]
+
+
+def fp_literal(kind, value):
+    """Preserve the exact IEEE bits, including the smallest subnormal."""
+    raw = struct.pack(">f" if kind == "f32" else ">d", value)
+    bits = z3.BitVecVal(int.from_bytes(raw, "big"), len(raw) * 8)
+    return z3.fpBVToFP(bits, z3.Float32() if kind == "f32" else z3.Float64())
+
+
+def finite(x):
+    return z3.Not(z3.Or(z3.fpIsNaN(x), z3.fpIsInf(x)))
 
 
 def size(value):
@@ -66,13 +80,16 @@ class Values:
             return z3.IntSort()
         if t == "bool":
             return z3.BoolSort()
+        if t in FLOATS:
+            return z3.Float32() if t == "f32" else z3.Float64()
         # fix and to_vec only change the static length constraint.
-        key = ("sequence", item_type(kind)) if t in ("vec", "array", "str") else kind
+        sequence = t in ("vec", "array", "str", "bytes")
+        key = ("sequence", item_type(kind)) if sequence else kind
         if key in self.sorts:
             return self.sorts[key]
         self.visit()
         dt = z3.Datatype(f"Lamal{next(_ids)}")
-        if t in ("vec", "array", "str"):
+        if sequence:
             items = z3.ArraySort(z3.IntSort(), self.sort(item_type(kind)))
             dt.declare("sequence", ("size", z3.IntSort()), ("data", items))
         elif t in ("opt", "res"):
@@ -102,6 +119,8 @@ class Values:
         t = tag(kind)
         if t in INTEGER_BOUNDS:
             return bounded(x, *INTEGER_BOUNDS[t])
+        if t in FLOATS:
+            return z3.And(finite(x), z3.Not(z3.And(z3.fpIsZero(x), z3.fpIsNegative(x))))
         if t == "range":
             return bounded(x, *kind.numbers)
         if t == "bool":
@@ -125,6 +144,8 @@ class Values:
             return z3.BoolVal(True)
         if t in INTEGER_BOUNDS or t in ("bool", "range", "codepoint"):
             return x == y
+        if t in FLOATS:
+            return z3.fpEQ(x, y)
         if t in ("pair", "record"):
             return z3.And(*(self.equal(k, field(x, i), field(y, i))
                             for i, k in enumerate(kind.items)))
@@ -160,6 +181,14 @@ class Values:
         t = tag(kind)
         if t in INTEGER_BOUNDS or t in ("range", "codepoint"):
             return integer(x)
+        if t in FLOATS:
+            if not boolean(finite(x)):
+                raise Unproved("nonfinite floating-point model")
+            bits = model.eval(z3.fpToIEEEBV(x), model_completion=True)
+            if not z3.is_bv_value(bits):
+                raise Unproved("incomplete floating-point model")
+            width = 4 if t == "f32" else 8
+            return struct.unpack(">f" if t == "f32" else ">d", bits.as_long().to_bytes(width, "big"))[0]
         if t == "bool":
             return boolean(x)
         if t in ("pair", "record"):

@@ -73,7 +73,7 @@ int main(void) {
 
 def compile_native(exe, code):
     subprocess.run(["gcc", "-std=c11", "-pedantic-errors", "-g", "-O1", "-fno-omit-frame-pointer",
-                    "-fsanitize=address,undefined", "-no-pie", "-x", "c", "-", "-o", exe],
+                    "-fsanitize=address,undefined,float-cast-overflow", "-no-pie", "-x", "c", "-", "-o", exe],
                    input=code.encode(), check=True, timeout=60)
 
 
@@ -175,6 +175,23 @@ def check(work, fast):
     tests = [(name, test) for name, f in project.functions.items() for test in f.tests]
     compile_native(exe, emit_graph(graph, tests=tests, fast=fast))
     require(run(exe), 0, None, {"passed": 5, "failed": 0})
+
+    binary = """
+        fn pair bytes u64 main bytes xs f64 n
+        let bytes data push concat bytes "00ff" xs u8 128
+        assert == at data 0 some u8 0
+        assert == bytes to_vec data data
+        return pair data u64 n
+    """
+    graph = lower_project(session.analyze(path, raw=binary.encode()))
+    if fast:
+        graph = optimize(graph)
+    compile_native(exe, FAULTS + emit_graph(graph, "memory.main", fast=fast))
+    data = b"[[0,1,2,3,255],1." + b"0"*128 + b"]"
+    count += allocation_failures(exe, data, (0, None, [[0, 255, 0, 1, 2, 3, 255, 128], 1]))
+    count += allocation_failures(exe, b"[[0,255,256],1.0]", (3, "E_INPUT"))
+    require(run(exe, b"[[],18446744073709551616.0]"), 3, "E_OVERFLOW")
+    require(run(exe, b"[[],-0.5]"), 0, None, [[0, 255, 128], 0])
     print(f"ASan/LSan/UBSan passed (optimized={fast}). All 8 runtime errors, E_INPUT, E_TEST, {count} allocation failures.")
 
 

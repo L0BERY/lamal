@@ -1,6 +1,6 @@
 """Structural type constraints for incomplete expressions."""
 from .diagnostics import Diagnostic
-from .ops import SEQUENCES
+from .ops import FIXED_ITEMS, SEQUENCES
 from .types import Compound, Expr, Variable, spelling, tag
 
 
@@ -85,21 +85,22 @@ class Constraints:
                 item = item or Variable()
             if allowed == {"vec"}:
                 self.bind(node, kind, Compound("vec", (item,)))
-            elif allowed == {"str"}:
-                self.bind(node, kind, "str")
+            elif len(allowed) == 1 and allowed <= FIXED_ITEMS.keys():
+                outer, = allowed
+                self.bind(node, kind, outer)
                 if item is not None:
-                    self.unify(node, item, "str")
-                item = "str"
+                    self.unify(node, item, FIXED_ITEMS[outer])
+                item = FIXED_ITEMS[outer]
             else:
                 self.restrictions[kind] = allowed, item, node
             return item
 
         if tag(kind) not in allowed:
             mismatch(node, "|".join(sorted(allowed)), spelling(kind, self.module))
-        if tag(kind) in SEQUENCES | {"str"}:
-            element = "str" if kind == "str" else kind.items[0]
+        if tag(kind) in SEQUENCES or kind in FIXED_ITEMS:
+            element = FIXED_ITEMS[kind] if kind in FIXED_ITEMS else kind.items[0]
             if item is not None:
-                if kind == "str":
+                if kind in FIXED_ITEMS:
                     self.unify(node, item, element)
                 else:
                     self.unify(node, Compound(kind.tag, (item,), kind.numbers), kind)
@@ -116,13 +117,13 @@ class Constraints:
         return target
 
     def finish_sequences(self):
-        # Indexing a string always produces a string. A later constraint on
-        # the element can rule that alternative out for an earlier concat.
+        # A later constraint on an element may rule out strings or bytes.
         for kind, (allowed, item, node) in list(self.restrictions.items()):
-            if "str" in allowed and item is not None:
+            if allowed & FIXED_ITEMS.keys() and item is not None:
                 element = self.head(item)
-                if not isinstance(element, Variable) and element != "str":
-                    self.require(node, kind, allowed - {"str"}, item)
+                if not isinstance(element, Variable):
+                    excluded = {t for t, e in FIXED_ITEMS.items() if element != e}
+                    self.require(node, kind, allowed - excluded, item)
 
         # A map preserves the container and its length. Traverse from consumers
         # to producers, sharing a type variable per element type in each chain.

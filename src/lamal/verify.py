@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from time import monotonic
 
 from .diagnostics import Diagnostic
-from .ops import HIGHER, INTEGER_BOUNDS, MAX_INT
+from .ops import FLOATS, HIGHER, INTEGER_BOUNDS, MAX_INT
 from .reference import execute
-from .symbolic import Unproved, Values, bounded, data, field, left, payload, size, z3
+from .symbolic import Unproved, Values, bounded, data, field, finite, fp_literal, left, payload, size, z3
 from .types import CALL_LIMIT
 
 UNROLL_LIMIT = 32
@@ -32,6 +32,7 @@ class Proof:
         self.deadline = monotonic() + timeout_ms / 1000
         self.remaining = node_limit
         self.failures = []
+        self.divisor_prefix = None
         self.domain = z3.BoolVal(True)
         self.args = []
         self.bounds = []
@@ -70,12 +71,51 @@ class Proof:
         # active violation in evaluation order determines the runtime error.
         self.failures.append((z3.And(path, condition), code, span, name))
 
+    def checked_float(self, value, path, span, name):
+        self.fail_if(z3.Not(finite(value)), path, "E_OVERFLOW", span, name)
+        return z3.If(z3.fpIsZero(value), z3.fpPlusZero(value.sort()), value)
+
+    def cast(self, expr, x, path, name):
+        source, target = expr.args[0].kind, expr.kind
+        if target in FLOATS:
+            sort = self.values.sort(target)
+            if source not in FLOATS:
+                signed = INTEGER_BOUNDS[source][0] < 0
+                convert = z3.fpSignedToFP if signed else z3.fpUnsignedToFP
+                width = (INTEGER_BOUNDS[source][1] - INTEGER_BOUNDS[source][0]).bit_length()
+                # Every supported integer is within binary32's finite range.
+                return convert(z3.RNE(), z3.Int2BV(x, width), sort)
+            if source == target:
+                return x
+            value = z3.fpToFP(z3.RNE(), x, sort)
+            if target == "f64":
+                return value
+            return self.checked_float(value, path, expr.span, name)
+
+        lo, hi = INTEGER_BOUNDS[target]
+        if source in FLOATS:
+            # Round first. Both interval endpoints are exact powers of two
+            # (or zero), including the exclusive bound 2^64.
+            truncated = z3.fpRoundToIntegral(z3.RTZ(), x)
+            invalid = z3.Or(truncated < fp_literal(source, lo),
+                            truncated >= fp_literal(source, hi + 1))
+            self.fail_if(invalid, path, "E_OVERFLOW", expr.span, name)
+            width = (hi - lo).bit_length()
+            convert = z3.fpToSBV if lo < 0 else z3.fpToUBV
+            return z3.BV2Int(convert(z3.RTZ(), x, z3.BitVecSort(width)), is_signed=lo < 0)
+        self.fail_if(z3.Not(bounded(x, lo, hi)), path, "E_OVERFLOW", expr.span, name)
+        return x
+
     def expression(self, expr, env, path, name):
         self.visit()
         op, kind = expr.op, expr.kind
         if op == "const":
             if kind == "str":
                 return self.values.literal(kind, list(map(ord, expr.value)))
+            if kind == "bytes":
+                return self.values.literal(kind, bytes.fromhex(expr.value))
+            if kind in FLOATS:
+                return fp_literal(kind, expr.value)
             return z3.BoolVal(expr.value) if kind == "bool" else z3.IntVal(expr.value)
         if op == "ref":
             return env[expr.value.uid]
@@ -111,12 +151,10 @@ class Proof:
         x = args[0]
         if op == "project":
             return field(x, expr.value)
-        if op in ("wide", "to_vec"):
+        if op in ("wide", "to_vec", "to_bytes"):
             return x
         if op == "cast":
-            self.fail_if(z3.Not(bounded(x, *INTEGER_BOUNDS[kind])), path,
-                         "E_OVERFLOW", expr.span, name)
-            return x
+            return self.cast(expr, x, path, name)
         if op in ("fit", "fix", "at"):
             option = self.values.sort(kind)
             if op == "fit":
@@ -150,6 +188,14 @@ class Proof:
             items = (z3.Store(data(x), size(x), y) if op == "push" else
                      self.array_lambda(i, z3.If(i < size(x), data(x)[i], data(y)[i - size(x)])))
             return seq.sequence(n, items)
+
+        if kind in FLOATS and op in ("+", "-", "*", "div"):
+            if op == "div":
+                self.fail_if(z3.fpIsZero(y), path, "E_DIV_ZERO", expr.span, name)
+                if self.divisor_prefix is None:
+                    self.divisor_prefix = len(self.failures)
+            operation = {"+": z3.fpAdd, "-": z3.fpSub, "*": z3.fpMul, "div": z3.fpDiv}[op]
+            return self.checked_float(operation(z3.RNE(), x, y), path, expr.span, name)
 
         match op:
             case "<": return x < y
@@ -212,7 +258,7 @@ class Proof:
             if op == "fold":
                 acc = args[0]
             elif op == "sum":
-                acc = z3.IntVal(0)
+                acc = fp_literal(kind, 0) if kind in FLOATS else z3.IntVal(0)
             elif op == "find":
                 acc = self.values.sort(kind).constructor(1)()
             else:
@@ -226,6 +272,10 @@ class Proof:
             else:
                 item = data(xs)[i]
                 if op == "sum":
+                    if kind in FLOATS:
+                        added = z3.fpAdd(z3.RNE(), acc, item)
+                        acc = self.checked_float(z3.If(active, added, acc), path, expr.span, name)
+                        continue
                     acc = z3.If(active, acc + item, acc)
                     self.fail_if(z3.Not(bounded(acc, *INTEGER_BOUNDS[kind])), path,
                                  "E_OVERFLOW", expr.span, name)
@@ -321,8 +371,9 @@ class Proof:
             if budget < 0:
                 raise Unproved("intermediate collection exceeds replay limit")
 
+        candidates = self.failures[:len(indicators)]
         violation = next(((code, span, name)
-                          for flag, (_, code, span, name) in zip(indicators, self.failures, strict=True)
+                          for flag, (_, code, span, name) in zip(indicators, candidates, strict=True)
                           if z3.is_true(model.eval(flag))), None)
         try:
             execute(self.root, args, self.functions, check=check_replay)
@@ -344,6 +395,13 @@ class Proof:
             # Name each violation so replay can identify the first true one.
             flags = [z3.FreshBool() for _ in self.failures]
             links = [f == item[0] for f, item in zip(flags, self.failures, strict=True)]
+            # Try to witness division by zero before bit-blasting the floating
+            # quotient. Keep earlier violations for exact first-error replay.
+            if self.divisor_prefix is not None:
+                n = self.divisor_prefix
+                early = self.model(z3.And(z3.Not(incomplete), z3.Or(*flags[:n]), *links[:n]))
+                if early is not None:
+                    return self.replay(early, flags[:n])
             failure = self.model(z3.And(z3.Not(incomplete), z3.Or(*flags), *links))
             if failure is not None:
                 return self.replay(failure, flags)

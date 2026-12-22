@@ -1,4 +1,8 @@
 """Operator roles shared by parsing, type checking and IR verification."""
+import re
+
+from .floating import FORMATS
+
 MIN_INT, MAX_INT = -(2**31), 2**31 - 1
 INTEGER_BOUNDS = {
     "int": (MIN_INT, MAX_INT),
@@ -8,9 +12,12 @@ INTEGER_BOUNDS = {
     "u64": (0, 2**64 - 1),
 }
 INTEGERS = frozenset(INTEGER_BOUNDS)
-SCALARS = INTEGERS | {"bool", "range"}
+FLOATS = frozenset(FORMATS)
+NUMBERS = INTEGERS | FLOATS
+SCALARS = NUMBERS | {"bool", "range"}
+FIXED_ITEMS = {"str": "str", "bytes": "u8"}
 
-UNARY = set("not wide first second some len to_vec sum sort".split()) | INTEGERS
+UNARY = set("not wide first second some len to_vec sum sort bytes".split()) | NUMBERS
 BINARY = set("+ - * div mod min max < <= > >= == != and or pair at push concat zip".split())
 ARITHMETIC = {"+", "-", "*", "div", "mod", "min", "max"}
 ORDER = {"<", "<=", ">", ">="}
@@ -22,7 +29,7 @@ KEYWORDS = (UNARY | BINARY | set("""
     fold repeat
 """.split()))
 TYPE_FORMS = {
-    **dict.fromkeys(INTEGERS, ""), "bool": "", "str": "", "range": "nn", "array": "nt",
+    **dict.fromkeys(NUMBERS, ""), "bool": "", "str": "", "bytes": "", "range": "nn", "array": "nt",
     "vec": "t", "opt": "t", "pair": "tt", "res": "tt",
 }
 # e expression, t type, n integer token, v name, f function reference
@@ -34,6 +41,11 @@ FORMS = {
 }
 HIGHER = {"map", "filter", "fold", "find", "repeat"}
 SEQUENCES = {"array", "vec"}
+
+
+def valid_hex(value):
+    return (isinstance(value, str) and len(value) % 2 == 0 and len(value) <= 2 * MAX_INT
+            and re.fullmatch("[0-9a-f]*", value) is not None)
 
 
 def valid_string(value):

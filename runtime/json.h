@@ -21,6 +21,8 @@ static bool packed(int type) {
     return P_FAST && (t->kind == K_VEC || t->kind == K_ARRAY) && types[t->a].kind == K_INT;
 }
 
+static bool byte_type(int type) { return types[type].kind == K_BYTES; }
+
 /* Only the top-level reader consumes stdin. Embedded literals and saved
    record fields use their own memory cursors. */
 static inline int input_byte(void) {
@@ -68,6 +70,11 @@ static bool word(Reader *r, const char *s) {
     return true;
 }
 
+static bool number_end(int c) {
+    return c == EOF || c == ',' || c == ']' || c == '}' ||
+           c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
 static bool number(Reader *r, const Type *t, Value *out) {
     bool neg = r->c == '-';
     if (neg) advance(r);
@@ -90,8 +97,7 @@ static bool number(Reader *r, const Type *t, Value *out) {
         advance(r);
     } while (r->c >= '0' && r->c <= '9');
     /* Reject the whole token here, before advancing to the next argument. */
-    if (r->c != EOF && r->c != ',' && r->c != ']' && r->c != '}' &&
-        r->c != ' ' && r->c != '\t' && r->c != '\r' && r->c != '\n') return false;
+    if (!number_end(r->c)) return false;
     if (is_unsigned(t->kind)) {
         out->u = n;
         return true;
@@ -160,6 +166,58 @@ static bool no_memory(Reader *r) {
     return false;
 }
 
+static bool digit(int c) { return c >= '0' && c <= '9'; }
+
+/* libc also accepts non-JSON forms such as hexadecimal and infinities. */
+static bool decimal_syntax(const char *s) {
+    if (*s == '-') ++s;
+    if (!digit(*s)) return false;
+    if (*s == '0') ++s;
+    else while (digit(*s)) ++s;
+    if (*s == '.') {
+        if (!digit(*++s)) return false;
+        while (digit(*s)) ++s;
+    }
+    if (*s == 'e' || *s == 'E') {
+        ++s;
+        if (*s == '-' || *s == '+') ++s;
+        if (!digit(*s)) return false;
+        while (digit(*s)) ++s;
+    }
+    return !*s;
+}
+
+static bool read_real(Reader *r, enum Kind kind, Value *out) {
+    char local[64], *text = local;
+    size_t n = 0, capacity = sizeof(local);
+    while (digit(r->c) || r->c == '.' || r->c == '-' || r->c == '+' ||
+           r->c == 'e' || r->c == 'E') {
+        if (n + 1 == capacity) {
+            char *larger = capacity <= SIZE_MAX / 2 ? malloc(capacity * 2) : NULL;
+            if (!larger) {
+                if (text != local) free(text);
+                return no_memory(r);
+            }
+            memcpy(larger, text, n);
+            if (text != local) free(text);
+            text = larger;
+            capacity *= 2;
+        }
+        text[n++] = (char)r->c;
+        advance(r);
+    }
+    text[n] = 0;
+    bool valid = number_end(r->c) && decimal_syntax(text);
+    if (valid) {
+        /* Read directly at the target precision to avoid double rounding. */
+        double x = kind == K_F32 ? strtof(text, NULL) : strtod(text, NULL);
+        valid = isfinite(x);
+        if (valid) *out = real_scalar(x);
+    }
+    if (text != local) free(text);
+    return valid;
+}
+
 static bool invalid_at(Reader *r, const char *name, size_t index) {
     if (r->oom || P_TEST) return false;
     InputPath *part = malloc(sizeof(*part));
@@ -207,6 +265,7 @@ static bool read_list(Reader *r, int type, Value *out) {
     if (!xs) return no_memory(r);
     size_t capacity = 0;
     bool integers = packed(type);
+    bool octets = byte_type(type);
     size_t limit = t->kind == K_PAIR ? 2 : t->kind == K_ARRAY ? t->count : INT32_MAX;
     while (!accept(r, ']')) {
         size_t i = xs->len;
@@ -214,25 +273,28 @@ static bool read_list(Reader *r, int type, Value *out) {
         if (i == capacity) {
             capacity = capacity ? capacity * 2 : 4;
             if (capacity > limit) capacity = limit;
-            size_t width = integers ? sizeof(int32_t) : sizeof(Value);
+            size_t width = octets ? 1 : integers ? sizeof(int32_t) : sizeof(Value);
             if (capacity > SIZE_MAX / width) return no_memory(r);
-            void *items = realloc(integers ? (void *)xs->ints : (void *)xs->items, capacity * width);
+            void *previous = octets ? (void *)xs->octets :
+                             integers ? (void *)xs->ints : (void *)xs->items;
+            void *items = realloc(previous, capacity * width);
             if (!items) return no_memory(r);
-            if (integers) xs->ints = items;
+            if (octets) xs->octets = items;
+            else if (integers) xs->ints = items;
             else xs->items = items;
         }
-        if (integers) {
-            Value value;
+        if (integers || octets) {
+            Value value = {0};
             whitespace(r);
             if (!number(r, &types[t->a], &value)) return invalid_at(r, NULL, i);
-            xs->ints[xs->len++] = (int32_t)value.n;
+            put_item(xs, xs->len++, value);
         } else {
             xs->items[xs->len++] = scalar(0);
             int element = t->kind == K_PAIR && i ? t->b : t->a;
             if (!read_value(r, element, &xs->items[i])) return invalid_at(r, NULL, i);
         }
     }
-    return t->kind == K_VEC || xs->len == limit;
+    return t->kind == K_VEC || octets || xs->len == limit;
 }
 
 /* Only out-of-order fields need buffering. Find the enclosing delimiter,
@@ -339,8 +401,9 @@ static bool read_value(Reader *r, int type, Value *out) {
             return word(r, out->n ? "true" : "false");
         case K_INT: case K_RANGE: case K_I64: case K_U8: case K_U32: case K_U64:
             return number(r, &types[type], out);
+        case K_F32: case K_F64: return read_real(r, types[type].kind, out);
         case K_STR: return read_text(r, type, out);
-        case K_ARRAY: case K_VEC: case K_PAIR: return read_list(r, type, out);
+        case K_ARRAY: case K_VEC: case K_PAIR: case K_BYTES: return read_list(r, type, out);
         case K_RECORD: return read_record(r, type, out);
         case K_OPT: case K_RES: return read_variant(r, type, out);
     }
@@ -373,6 +436,36 @@ static void print_text(FILE *stream, const unsigned char *p) {
     fputc('"', stream);
 }
 
+/* Use enough decimal digits to recover the exact value in a binary64 JSON
+   reader, including widened binary32 results. */
+static void print_real(FILE *stream, double x) {
+    char text[48];
+    int places, binary_exponent;
+    bool power_of_two = frexp(fabs(x), &binary_exponent) == 0.5;
+    for (places = 0; places <= 16; ++places) {
+        snprintf(text, sizeof(text), "%.*e", places, x);
+        double parsed = strtod(text, NULL);
+        if (parsed == x) break;
+        /* At powers of two the gap above the magnitude can be twice as
+           large as the gap below. The adjacent decimal may round back even
+           when the nearest decimal with this many digits does not. */
+        if (power_of_two && fabs(parsed) < fabs(x)) {
+            char *first = text + (x < 0);
+            char *p = strchr(text, 'e');
+            while (p > first) {
+                --p;
+                if (*p == '.') continue;
+                if (*p != '9') { ++*p; break; }
+                *p = '0';
+            }
+            if (strtod(text, NULL) == x) break;
+        }
+    }
+    int exponent = atoi(strchr(text, 'e') + 1);
+    if (exponent < -4 || exponent >= 16) fputs(text, stream);
+    else fprintf(stream, "%.*f", places > exponent ? places - exponent : 1, x);
+}
+
 static void print_value(FILE *stream, Value v, int type) {
     const Type *t = &types[type];
     Object *obj = v.obj;
@@ -380,6 +473,7 @@ static void print_value(FILE *stream, Value v, int type) {
         case K_BOOL: fputs(v.n ? "true" : "false", stream); break;
         case K_RANGE: case K_INT: case K_I64: fprintf(stream, "%" PRId64, v.n); break;
         case K_U8: case K_U32: case K_U64: fprintf(stream, "%" PRIu64, v.u); break;
+        case K_F32: case K_F64: print_real(stream, v.f); break;
         case K_STR: print_text(stream, obj->data); break;
         case K_RES: case K_OPT:
             if (t->kind == K_OPT && v.n) {

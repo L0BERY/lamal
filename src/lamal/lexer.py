@@ -10,6 +10,7 @@ from .syntax import Token
 _PART = re.compile(r'[ \t\n]+|#[^\n\x00\r]*|[()[\]]|"(?:[^"\\\x00-\x1f]|\\["\\nrt])*"|[^ \t\n\r\x00()[\]#"]+')
 _CLASSES = [(name, re.compile(pattern).fullmatch) for name, pattern in (
     ("NUMBER", r"0|-?[1-9][0-9]*"),
+    ("REAL", r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+(?:[eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)"),
     ("NAME", r"[a-z][a-z0-9_]*"),
     ("CLASS", r"[A-Z][a-zA-Z0-9]*"),
     ("ERROR", r"E_[A-Z][A-Z0-9_]*"),

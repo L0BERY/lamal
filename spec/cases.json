@@ -65,5 +65,13 @@
   {"id":"mixed_integers","source":"fn u32 f u32 x return + x 1","phase":"check","error":"E_TYPE","since":"0.5"},
   {"id":"u32_sum","source":"fn u32 f vec u32 xs return sum xs","phase":"run","args":[[4294967295,1]],"error":"E_OVERFLOW","since":"0.5"},
   {"id":"u64_max","source":"fn u64 f u64 x return + x u64 1","phase":"run","args":[18446744073709551614],"value":18446744073709551615,"since":"0.5"},
-  {"id":"narrow_overflow","source":"fn u8 f i64 n return u8 n","phase":"run","args":[-1],"error":"E_OVERFLOW","since":"0.5"}
+  {"id":"narrow_overflow","source":"fn u8 f i64 n return u8 n","phase":"run","args":[-1],"error":"E_OVERFLOW","since":"0.5"},
+  {"id":"f32_tie","source":"fn f32 f return + f32 16777216 f32 1","phase":"run","args":[],"value":16777216.0,"since":"0.5"},
+  {"id":"f64_decimal","source":"fn f64 f return + 0.1 0.2","phase":"run","args":[],"value":0.30000000000000004,"since":"0.5"},
+  {"id":"f32_f64_mix","source":"fn f32 f f32 x return + x 1.0","phase":"check","error":"E_TYPE","since":"0.5"},
+  {"id":"f64_zero","source":"fn f64 f f64 x return div 0.0 x","phase":"run","args":[0.0],"error":"E_DIV_ZERO","since":"0.5"},
+  {"id":"f32_cast_overflow","source":"fn f32 f f64 x return f32 x","phase":"run","args":[1e100],"error":"E_OVERFLOW","since":"0.5"},
+  {"id":"short_hex","source":"fn bytes f return bytes \"abc\"","phase":"check","error":"E_LITERAL","since":"0.5"},
+  {"id":"bytes_binary","source":"fn bytes f bytes b return concat bytes \"00ff\" b","phase":"run","args":[[0,128]],"value":[0,255,0,128],"since":"0.5"},
+  {"id":"bytes_at","source":"fn opt u8 f bytes b return at b 1","phase":"run","args":[[0,255]],"value":{"some":255},"since":"0.5"}
 ]

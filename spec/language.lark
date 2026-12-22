@@ -14,12 +14,12 @@ post: "out" expr
 test: "test" expr* failure?
 failure: "fails" ERROR
 
-?type: integer_type | "bool" | "str" | record_name
+?type: numeric_type | "bool" | "str" | "bytes" | record_name
      | "range" NUMBER NUMBER
      | "array" NUMBER type | "vec" type | "opt" type
      | "pair" type type | "res" type type
 
-?expr: NUMBER | STRING | "true" | "false" | NAME | "result" | "?"
+?expr: NUMBER | REAL | STRING | "true" | "false" | NAME | "result" | "?"
      | unary expr
      | binary expr expr
      | "if" expr expr expr
@@ -38,8 +38,8 @@ failure: "fails" ERROR
      | "fold" function_name expr expr
      | "repeat" function_name expr expr
 
-integer_type: "int" | "i64" | "u8" | "u32" | "u64"
-unary: integer_type | "not" | "wide" | "first" | "second" | "some" | "len" | "to_vec" | "sum" | "sort"
+numeric_type: "int" | "i64" | "u8" | "u32" | "u64" | "f32" | "f64"
+unary: numeric_type | "bytes" | "not" | "wide" | "first" | "second" | "some" | "len" | "to_vec" | "sum" | "sort"
 binary: "+" | "-" | "*" | "div" | "mod" | "min" | "max"
       | "<" | "<=" | ">" | ">=" | "==" | "!=" | "and" | "or"
       | "pair" | "at" | "push" | "concat" | "zip"
@@ -53,6 +53,7 @@ QNAME.2: /[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*/
 QCLASS.2: /[a-z][a-z0-9_]*\.[A-Z][a-zA-Z0-9]*/
 ERROR.2: /E_[A-Z][A-Z0-9_]*/
 NUMBER: /0|-?[1-9][0-9]*/
+REAL.2: /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+(?:[eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)/
 STRING: /"([^"\\\x00-\x1f]|\\["\\nrt])*"/
 
 %ignore /[ \t\n]+/

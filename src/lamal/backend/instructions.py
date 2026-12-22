@@ -1,6 +1,6 @@
 """Emit operations for verified SSA. Normal instructions initialize a fresh slot."""
 from ..diagnostics import Diagnostic
-from ..ops import ARITHMETIC, ORDER, EQUALITY, INTEGER_BOUNDS, SCALARS
+from ..ops import ARITHMETIC, ORDER, EQUALITY, FLOATS, INTEGER_BOUNDS, SCALARS
 from ..types import tag
 
 
@@ -38,17 +38,39 @@ def unsigned(kind):
 
 
 def number(slot, kind):
+    if kind in FLOATS:
+        return slot + ".f"
     return slot + (".u" if unsigned(kind) else ".n")
 
 
 def scalar(kind, expression):
+    if kind in FLOATS:
+        return f"real_scalar({expression})"
     constructor = "unsigned_scalar" if unsigned(kind) else "scalar"
     return f"{constructor}({expression})"
+
+
+def real_result(ins, name, dst, expression, fail):
+    # Force one rounding per AST node, including at a multiply/add boundary.
+    ctype = "float" if ins.result.kind == "f32" else "double"
+    yield "{"
+    yield f"    volatile {ctype} tmp = {expression};"
+    yield "    if (!isfinite(tmp)) " + fail(ins, "E_OVERFLOW", name)
+    yield f"    {dst} = real_scalar(tmp);"
+    yield "}"
 
 
 def arithmetic(ins, name, args, dst, fail):
     op, kind = ins.op, ins.args[0].kind
     a, b = (number(v, kind) for v in args)
+    if kind in FLOATS and op in ("+", "-", "*", "div"):
+        if op == "div":
+            yield f"if ({b} == 0) " + fail(ins, "E_DIV_ZERO", name)
+            op = "/"
+        if kind == "f32":
+            a, b = f"(float){a}", f"(float){b}"
+        yield from real_result(ins, name, dst, f"{a} {op} {b}", fail)
+        return
     if op in ("+", "-", "*"):
         # GCC checks the exact mathematical result against the destination
         # width before narrowing, including products of two uint64_t values.
@@ -92,6 +114,12 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
             s = ins.literal
             rhs = (f"text_value({t}, (const unsigned char *){string(s)}, "
                    f"{len(s.encode('utf-8'))}, {len(s)})")
+        elif kind == "bytes":
+            raw = bytes.fromhex(ins.literal)
+            data = "".join(f"\\{b:03o}" for b in raw)
+            rhs = f'byte_value({t}, "{data}", {len(raw)})'
+        elif kind in FLOATS:
+            rhs = f"real_scalar({ins.literal.hex()})"
         elif unsigned(kind):
             rhs = f"unsigned_scalar({ins.literal}ULL)"
         elif ins.literal == -(2**63):
@@ -112,12 +140,21 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
     elif op == "cast":
         source = ins.args[0].kind
         value = number(x, source)
-        a, b = INTEGER_BOUNDS[source]
+        if kind in FLOATS:
+            yield from real_result(ins, name, dst, value, fail)
+            return
         lo, hi = INTEGER_BOUNDS[kind]
-        if a < lo:
-            yield f"if ({value} < {lo}LL) " + fail(ins, "E_OVERFLOW", name)
-        if b > hi:
-            yield f"if ({value} > {hi}LL) " + fail(ins, "E_OVERFLOW", name)
+        if source in FLOATS:
+            # C truncates toward zero. At -2^63 the preceding double is
+            # already below the integer range, so use a strict lower test.
+            lower = f"< {lo}.0" if kind == "i64" else f"<= {lo - 1}.0"
+            yield f"if ({value} {lower} || {value} >= {hi + 1}.0) " + fail(ins, "E_OVERFLOW", name)
+        else:
+            a, b = INTEGER_BOUNDS[source]
+            if a < lo:
+                yield f"if ({value} < {lo}LL) " + fail(ins, "E_OVERFLOW", name)
+            if b > hi:
+                yield f"if ({value} > {hi}LL) " + fail(ins, "E_OVERFLOW", name)
         rhs = scalar(kind, value)
     elif op == "wide":
         rhs = x
@@ -161,7 +198,7 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
     elif op == "sum":
         yield f"if (!checked_sum({x}.obj, K_{kind.upper()}, &{dst})) " + fail(ins, "E_OVERFLOW", name)
         return
-    elif op in ("to_vec", "sort"):
+    elif op in ("to_vec", "to_bytes", "sort"):
         rhs = f"copy_sequence({t}, {x}.obj)"
     else:
         raise ValueError(f"unknown instruction {op}")
@@ -169,7 +206,7 @@ def instruction(ins, name, types, *, slot=var, fail=failure):
     if tag(kind) not in SCALARS:
         yield f"if (!{dst}.obj) goto resource;"
     if op == "sort":
-        yield f"if (!sort_integers({dst}.obj, K_{kind.items[0].upper()})) goto resource;"
+        yield f"if (!sort_numbers({dst}.obj, K_{kind.items[0].upper()})) goto resource;"
 
 
 def invoke(ins, name, site, target, params, args, direct):

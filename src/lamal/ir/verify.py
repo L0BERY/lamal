@@ -1,6 +1,8 @@
 """Validate typed operations and SSA dominance before crossing the backend boundary."""
 from . import Branch, EXITS, Function, Jump, Return, Value
-from ..ops import ARITHMETIC, EQUALITY, HIGHER, INTEGER_BOUNDS, ORDER, valid_string
+from .. import floating
+from ..ops import (ARITHMETIC, EQUALITY, FLOATS, HIGHER, INTEGER_BOUNDS, NUMBERS,
+                   ORDER, valid_hex, valid_string)
 from ..types import tag
 from .composite import compatible, valid
 
@@ -32,6 +34,8 @@ def verify_instruction(ins, signatures):
         allowed = ((type(literal) is int and target in INTEGER_BOUNDS and
                     INTEGER_BOUNDS[target][0] <= literal <= INTEGER_BOUNDS[target][1])
                    or (type(literal) is bool and target == "bool")
+                   or (target in FLOATS and floating.valid(target, literal))
+                   or (target == "bytes" and valid_hex(literal))
                    or (target == "str" and valid_string(literal))
                    or (tag(target) == "range" and type(literal) is int and valid(target)
                        and target.numbers[0] <= literal <= target.numbers[1]))
@@ -39,9 +43,10 @@ def verify_instruction(ins, signatures):
     elif op in {"in", "assert", "out"}:
         require(args == ("bool",) and target is None, "invalid check")
     elif op in ARITHMETIC | ORDER:
-        require(len(args) == 2 and args[0] == args[1] and args[0] in INTEGER_BOUNDS
+        require(len(args) == 2 and args[0] == args[1] and args[0] in NUMBERS
+                and (op != "mod" or args[0] in INTEGER_BOUNDS)
                 and target == (args[0] if op in ARITHMETIC else "bool"),
-                "invalid integer operation")
+                "invalid numeric operation")
     elif op in EQUALITY:
         require(len(args) == 2 and args[0] == args[1] and target == "bool", "invalid equality")
     elif op == "not":

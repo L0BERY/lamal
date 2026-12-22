@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 from ..types import Compound, tag
-from ..ops import HIGHER, INTEGERS, SEQUENCES, MIN_INT, MAX_INT
+from ..ops import FIXED_ITEMS, HIGHER, NUMBERS, SEQUENCES, MIN_INT, MAX_INT
 
 
 @lru_cache(maxsize=2048)
@@ -23,7 +23,7 @@ def valid(kind):
 
 def valid_node(kind):
     if not isinstance(kind, Compound):
-        return kind in INTEGERS or kind in ("bool", "str")
+        return kind in NUMBERS or kind in ("bool", "str", "bytes")
     k, args, bounds = kind.tag, kind.items, kind.numbers
     if k == "record":
         return (bool(kind.name) and not bounds and bool(args) and
@@ -80,28 +80,30 @@ def compatible(ins, args, target, signatures):
     if op == "wide":
         return tag(x) == "range" and target == "int"
     if op == "cast":
-        return x in INTEGERS and target in INTEGERS
+        return x in NUMBERS and target in NUMBERS
     if op == "fit":
         return x == "int" and tag(target) == "opt" and tag(target.items[0]) == "range"
-    if tag(x) not in SEQUENCES | {"str"}:
+    if tag(x) not in SEQUENCES and x not in FIXED_ITEMS:
         return False
-    item = "str" if x == "str" else x.items[0]
+    item = FIXED_ITEMS[x] if x in FIXED_ITEMS else x.items[0]
     if op == "len":
         return target == "int"
     if op == "at":
         return args[1] == "int" and target == Compound("opt", (item,))
     if op == "concat":
-        return tag(x) in ("str", "vec") and x == args[1] == target
-    if x == "str":
-        return False
-    if op == "sum":
-        return item == target and item in INTEGERS
-    if op == "sort":
-        return item in INTEGERS and target == x
+        return tag(x) in ("str", "bytes", "vec") and x == args[1] == target
     if op == "push":
-        return x.tag == "vec" and args[1] == item and x == target
+        return tag(x) in ("vec", "bytes") and args[1] == item and x == target
     if op == "to_vec":
-        return x.tag == "array" and target == Compound("vec", (item,))
+        return tag(x) in ("array", "bytes") and target == Compound("vec", (item,))
+    if tag(x) not in SEQUENCES:
+        return False
+    if op == "to_bytes":
+        return item == "u8" and target == "bytes"
+    if op == "sum":
+        return item == target and item in NUMBERS
+    if op == "sort":
+        return item in NUMBERS and target == x
     if op == "fix":
         return (x.tag == "vec" and tag(target) == "opt" and tag(target.items[0]) == "array"
                 and target.items[0].items == x.items)

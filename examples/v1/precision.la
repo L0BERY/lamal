@@ -1,0 +1,25 @@
+fn f32 rounded
+return + f32 16777216 f32 1
+out == result f32 16777216
+test f32 16777216
+
+fn f64 decimal
+return + 0.1 0.2
+out != result 0.3
+test 0.30000000000000004
+
+fn f64 widen f32 x
+return f64 x
+out == f32 result x
+test f32 0.5 0.5
+
+fn bytes packet bytes body
+in <= len body 1024
+return concat bytes "00ff" body
+out == len result + 2 len body
+test bytes "0080" bytes "00ff0080"
+
+fn opt u8 first_byte bytes data
+return at data 0
+test bytes "" none u8
+test bytes "ff00" some u8 255

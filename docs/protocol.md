@@ -34,6 +34,8 @@ The native program reads exactly one UTF-8 JSON array from stdin and writes one 
 | Type | JSON representation |
 |---|---|
 | `int`, `i64`, `u8`, `u32`, `u64`, `range` | An integer literal within the declared bounds, without a fraction or exponent |
+| `f32`, `f64` | A JSON number, rounded directly to the declared binary format. The rounded value must be finite |
+| `bytes` | A JSON array of integer octets from 0 to 255. The source literal `bytes "00ff"` corresponds to `[0,255]` |
 | `bool`, `str` | A Boolean or a string within the language's character set |
 | `array`, `vec` | An array of elements. For `array`, the length must match exactly |
 | `pair A B` | A two-element array |
@@ -42,6 +44,8 @@ The native program reads exactly one UTF-8 JSON array from stdin and writes one 
 | `res T E` | `{"ok":value}` or `{"err":value}` |
 
 The new integer types in 0.5.0-dev use unquoted decimal JSON numbers. For example, an argument of type `u64` accepts `[18446744073709551615]`. Clients that store all JSON numbers as binary64 can lose precision above 2⁵³ − 1. Use an integer-preserving JSON parser for input, output and counterexamples.
+
+Floating-point output uses decimal numbers with enough digits for a binary64 reader to recover the exact stored value. For example, `f32 0.1` prints `0.10000000149011612` and `f64 0.1` prints `0.1`. Both signs of zero print `0.0`. Quoted numbers, hexadecimal numbers, NaN and infinities produce `E_INPUT`. A `bytes` input of `[0,256]` in the first argument reports path `/0/1`.
 
 Output is compact, with no whitespace outside strings, literal Unicode characters, and the five escape sequences supported by the source language. There is no `null` value. An `err` value of type `res` is a normal result and exits with code 0. On a runtime failure, stdout is empty. Failed reads and writes report `E_IO` and exit with code 70. A write failure can leave partial output, which the caller must discard.
 
@@ -137,6 +141,18 @@ Statuses are returned on stdout with `v` and `fn`. Associated errors go to stder
 
 The compiler emits one JSON object per line in dependency and declaration order, including imported functions. `fn` is the qualified name of the function under verification. `status` is one of the four values above. A counterexample includes `args` and the runtime error code in `reason`. The accompanying `E_COUNTEREXAMPLE` diagnostic identifies the original failure location and gives the failing function and code in `got`. An unsupported function or exhausted limit emits `E_UNPROVED`. An empty domain emits `E_VACUOUS`. Any of these results sets exit code 4. Static errors including holes stop verification and use normal source diagnostics.
 
+### Floating-point contracts
+
+The verifier uses the Z3 floating-point sorts with exponent and significand widths (8, 24) and (11, 53). It constrains inputs to finite values with canonical zero, including inside arrays and records. Decimal constants enter the solver through their rounded IEEE bits. Each addition, subtraction, multiplication and division uses round-to-nearest with ties to even. The verifier checks division by zero, overflow after rounding, narrowing and truncating casts on their active execution paths. Every step of `sum` rounds separately.
+
+The meaning of `proved` includes the [rounding rules](language.md#floating-point-precision) of the declared format. A proof about `f32` does not establish a property over mathematical real numbers. Equality is exact. The verifier decodes floating-point counterexamples from their bits and replays them in the reference interpreter. A mismatch, incomplete model or exhausted time budget returns `unknown`. Binary64 division and conversions can be expensive to solve.
+
+```sh
+./bin/lamal verify examples/v1/precision.la
+```
+
+All five functions in this example should be `proved`. Changing the postcondition of `decimal` to `out == result 0.3` gives a counterexample with `args=[]` and `reason=E_OUT`.
+
 ### Composite values and proof limits
 
 Run the following command after installing Z3 as described in the [installation notes](release-0.4.md#prove-a-contract).
@@ -152,6 +168,7 @@ All four functions in [the example](../examples/verification/composite.la) shoul
 | `range`, `pair`, records | Preserve bounds, field order, projections and nested types |
 | `opt`, `res` | Check only the active payload. Guard each `match` arm by its constructor |
 | `str` | Model the permitted Unicode scalar values. Indexing yields an optional one-scalar string |
+| `bytes` | Model a sequence of values in 0 through 255. Packing and unpacking preserve the logical length and each octet |
 | `vec`, `array` | Model a logical length and typed elements. Equality ignores unused storage |
 
 The [SMT translation](../src/lamal/symbolic.py) restricts inputs to their declared types. It uses symbolic indexing for `at`, `concat`, `push` and `zip`, including the signed length limit. A `map` callback is checked at an arbitrary valid index, and its result is defined at every index. These operations have no fixed 32-element input limit.

@@ -51,6 +51,14 @@ The reference interpreter supports tests and counterexample replay. Normal build
 - Each IR instruction has a type, source range, and failure flag. Each value has exactly one definition. A potentially failing computation has an explicit error exit that optimizations must preserve.
 - Errors are represented as data inside the runtime. Only the outer wrapper prints JSON and terminates the process, allowing multiple tests and nested-call diagnostics.
 
+### Numeric precision and byte storage in 0.5.0-dev
+
+The [reference arithmetic](../src/lamal/floating.py) converts decimal literals to exact ratios, computes arithmetic with rational operands and rounds once to the target grid. It handles subnormals and halfway cases with integer division. The C backend requires IEEE binary32 and binary64 with native evaluation precision and the default round-to-nearest environment. Generated floating-point operations use a typed volatile intermediate to preserve rounding boundaries. Keep fast-math and flush-to-zero disabled. The optimizer leaves floating-point calculations in the IR.
+
+The runtime stores each `f32` as an exactly widened `double` between operations. The JSON reader uses `strtof` for `f32` and `strtod` for `f64` after validating decimal syntax. Both native and reference paths normalize zero. See the [proof profile](protocol.md#floating-point-contracts) for the corresponding SMT rules.
+
+Each `bytes` object owns a contiguous array of octets at both optimization levels. Its length is explicit, so binary zero is ordinary data. Packing and unpacking copy the elements into the destination representation. The JSON boundary uses an array of integers.
+
 ### Native collections in 0.5.0-dev
 
 At `-O2`, the C runtime stores `vec int` and `array N int` elements in contiguous `int32_t` buffers. Container ownership stays with the enclosing object. The JSON reader fills those buffers directly. The generic representation remains available at `-O0` for differential testing.

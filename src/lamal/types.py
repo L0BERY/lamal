@@ -98,7 +98,7 @@ class Expr:
     kind: Kind
     span: Span
     args: tuple["Expr", ...] = ()
-    value: int | bool | Symbol | str | tuple[Symbol, ...] | None = None
+    value: int | float | bool | Symbol | str | tuple[Symbol, ...] | None = None
 
 
 @dataclass(frozen=True)

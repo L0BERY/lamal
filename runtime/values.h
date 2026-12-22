@@ -1,13 +1,19 @@
 /* C11 support for native lamal values. Each slot and each container element owns
    one reference. Helpers borrow arguments and return an owned value. */
 #include <inttypes.h>
+#include <float.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum Kind { K_INT, K_I64, K_U8, K_U32, K_U64, K_BOOL, K_RANGE, K_STR,
+_Static_assert(FLT_RADIX == 2 && FLT_MANT_DIG == 24 && DBL_MANT_DIG == 53 &&
+               FLT_MAX_EXP == 128 && DBL_MAX_EXP == 1024 && FLT_EVAL_METHOD == 0,
+               "lamal requires native binary32 and binary64 arithmetic");
+
+enum Kind { K_INT, K_I64, K_U8, K_U32, K_U64, K_F32, K_F64, K_BOOL, K_RANGE, K_STR, K_BYTES,
             K_OPT, K_RES, K_PAIR, K_RECORD, K_ARRAY, K_VEC };
 
 typedef struct {
@@ -22,7 +28,7 @@ typedef struct {
 /* Generated descriptor table follows this header. */
 typedef struct Object Object;
 typedef struct {
-    union { int64_t n; uint64_t u; };
+    union { int64_t n; uint64_t u; double f; };
     Object *obj;
 } Value;
 struct Object {
@@ -30,6 +36,7 @@ struct Object {
     int type;
     Value *items;
     int32_t *ints;
+    uint8_t *octets;
     unsigned char *data;
 };
 
@@ -41,6 +48,7 @@ typedef struct {
 
 static Value scalar(int64_t n) { return (Value){.n = n}; }
 static Value unsigned_scalar(uint64_t u) { return (Value){.u = u}; }
+static Value real_scalar(double f) { return (Value){.f = f == 0 ? 0.0 : f}; }
 
 static bool is_unsigned(enum Kind k) {
     return k == K_U8 || k == K_U32 || k == K_U64;
@@ -59,6 +67,7 @@ static void release(Value v) {
         free(obj->items);
     }
     free(obj->ints);
+    free(obj->octets);
     free(obj->data);
     free(obj);
 }
@@ -78,14 +87,17 @@ static Value object(int type) {
 }
 
 static bool packed(int type);
+static bool byte_type(int type);
 
 static Value item_at(const Object *xs, size_t i) {
+    if (xs->octets) return unsigned_scalar(xs->octets[i]);
     return xs->ints ? scalar(xs->ints[i]) : xs->items[i];
 }
 
 /* Initialize one fresh slot, transferring ownership to the container. */
 static void put_item(Object *xs, size_t i, Value owned) {
-    if (xs->ints) xs->ints[i] = (int32_t)owned.n;
+    if (xs->octets) xs->octets[i] = (uint8_t)owned.u;
+    else if (xs->ints) xs->ints[i] = (int32_t)owned.n;
     else xs->items[i] = owned;
 }
 
@@ -93,7 +105,10 @@ static Value sequence(int type, size_t count) {
     if (count > INT32_MAX || count > SIZE_MAX / sizeof(Value)) return scalar(0);
     Value v = object(type);
     if (!v.obj) return v;
-    if (count && packed(type)) {
+    if (count && byte_type(type)) {
+        v.obj->octets = malloc(count);
+        if (!v.obj->octets) { release(v); return scalar(0); }
+    } else if (count && packed(type)) {
         v.obj->ints = malloc(count * sizeof(int32_t));
         if (!v.obj->ints) { release(v); return scalar(0); }
     } else if (count && !(v.obj->items = calloc(count, sizeof(Value)))) {
@@ -104,13 +119,19 @@ static Value sequence(int type, size_t count) {
     return v;
 }
 
+static Value byte_value(int type, const char *data, size_t count) {
+    Value v = sequence(type, count);
+    if (v.obj && count) memcpy(v.obj->octets, data, count);
+    return v;
+}
+
 static Value copy_sequence(int type, const Object *source) {
     Value v = sequence(type, source->len);
     if (!v.obj) return v;
-    if (source->ints && source->len)
+    if (source->ints && v.obj->ints)
         memcpy(v.obj->ints, source->ints, source->len * sizeof(int32_t));
     else for (size_t i = 0; i < source->len; ++i)
-        v.obj->items[i] = retain(source->items[i]);
+        put_item(v.obj, i, retain(item_at(source, i)));
     return v;
 }
 
@@ -133,6 +154,7 @@ static bool equal(Value x, Value y) {
     Object *a = x.obj, *b = y.obj;
     if (a == b) return true;
     if (!a || !b || a->type != b->type || a->len != b->len) return false;
+    if (a->octets && a->len) return !memcmp(a->octets, b->octets, a->len);
     if (a->ints && a->len) return !memcmp(a->ints, b->ints, a->len * sizeof(int32_t));
     if (a->data) return a->bytes == b->bytes && !memcmp(a->data, b->data, a->bytes);
     for (size_t i = 0; i < a->len; ++i)
@@ -188,6 +210,12 @@ static Value combine(int type, Value x, Value y, bool push) {
     }
     Value v = sequence(type, n);
     if (!v.obj) return v;
+    if (v.obj->octets) {
+        if (a->len) memcpy(v.obj->octets, a->octets, a->len);
+        if (push) v.obj->octets[a->len] = (uint8_t)y.u;
+        else if (b->len) memcpy(v.obj->octets + a->len, b->octets, b->len);
+        return v;
+    }
     if (v.obj->ints) {
         if (a->len) memcpy(v.obj->ints, a->ints, a->len * sizeof(int32_t));
         if (push) v.obj->ints[a->len] = (int32_t)y.n;
@@ -222,17 +250,23 @@ static int ascending_unsigned(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+static int ascending_real(const void *a, const void *b) {
+    double x = ((const Value *)a)->f, y = ((const Value *)b)->f;
+    return (x > y) - (x < y);
+}
+
 static int ascending_int(const void *a, const void *b) {
     int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
     return (x > y) - (x < y);
 }
 
 /* The caller owns a fresh copy. A failed scratch allocation leaves it intact. */
-static bool sort_integers(Object *xs, enum Kind kind) {
+static bool sort_numbers(Object *xs, enum Kind kind) {
     size_t n = xs->len;
     if (n < 2) return true;
     if (!xs->ints) {
-        qsort(xs->items, n, sizeof(Value), is_unsigned(kind) ? ascending_unsigned : ascending);
+        qsort(xs->items, n, sizeof(Value), kind == K_F32 || kind == K_F64 ? ascending_real :
+              is_unsigned(kind) ? ascending_unsigned : ascending);
         return true;
     }
     int32_t *a = xs->ints;
@@ -280,6 +314,12 @@ static bool sort_integers(Object *xs, enum Kind kind) {
 }
 
 static bool accumulate(Value *total, Value item, enum Kind kind) {
+    if (kind == K_F32 || kind == K_F64) {
+        double sum = kind == K_F32 ? (float)total->f + (float)item.f : total->f + item.f;
+        if (!isfinite(sum)) return false;
+        *total = real_scalar(sum);
+        return true;
+    }
     if (is_unsigned(kind)) {
         if (__builtin_add_overflow(total->u, item.u, &total->u)) return false;
         if (kind == K_U8) return total->u <= UINT8_MAX;
@@ -298,7 +338,8 @@ static bool checked_sum(const Object *xs, enum Kind kind, Value *out) {
         *out = scalar(total);
         return true;
     }
-    *out = is_unsigned(kind) ? unsigned_scalar(0) : scalar(0);
+    *out = kind == K_F32 || kind == K_F64 ? real_scalar(0) :
+           is_unsigned(kind) ? unsigned_scalar(0) : scalar(0);
     for (size_t i = 0; i < xs->len; ++i)
         if (!accumulate(out, xs->items[i], kind)) return false;
     return true;
