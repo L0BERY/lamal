@@ -1,10 +1,10 @@
-# Компилируемый язык для генерации кода языковыми моделями
+# A compiled language for code generation by language models
 
-**Версия 0.3.0** компилирует программы на языке .p в нативные исполняемые файлы для Linux. [Компилятор](bin/p) поддерживает все типы из проекта спецификации, включая записи, варианты, строки Unicode, векторы и массивы. У функций есть контракты и встроенные тесты. Для локальной генерации кода доступны типизированные пропуски и проверяемые подстановки.
+**Version 0.3.0** compiles .p programs into native Linux executables. The [compiler](bin/p) supports all types in the draft specification, including records, variants, Unicode strings, vectors, and arrays. Functions have contracts and built-in tests. Typed holes and checked substitutions support local code generation.
 
-## Быстрый запуск
+## Quick start
 
-В корне проекта в Ubuntu или WSL нужны Python 3.12+ и GCC. Компилятор использует стандартную библиотеку Python. Готовому бинарному файлу достаточно совместимой системной библиотеки C.
+On Ubuntu or WSL, run the following from the project root. Python 3.12+ and GCC are required. The compiler uses the Python standard library. The resulting binary only needs a compatible system C library.
 
 ```sh
 ./bin/p --version
@@ -15,9 +15,9 @@ mkdir -p build
 printf '%s\n' '[[{"price":9,"count":3},{"price":5,"count":1}],50]' | ./build/order
 ```
 
-При успешной проверке `check` ничего не печатает. Команда `test` проверяет 8 тестов из двух модулей. Последняя команда выводит `18` — остаток бюджета после покупки трёх товаров по 9 и одного за 5. Аргументы передаются **массивом JSON через stdin**. По умолчанию вызывается `main`. Для другой функции корневого файла укажите `--entry`.
+On success, `check` prints nothing. The `test` command runs 8 tests from two modules. The last command prints `18`, the budget remaining after buying three items at 9 each and one at 5. Arguments are passed as a **JSON array through stdin**. The default entry point is `main`. Use `--entry` to select another function in the root file.
 
-## Подстановка выражения
+## Filling an expression
 
 ```sh
 ./bin/p interface examples/editor/choose.p
@@ -27,9 +27,9 @@ printf '> x y\n' | ./bin/p fill examples/editor/choose.p --hole 0 > build/choose
 ./bin/p test build/choose.p
 ```
 
-Файл с пропуском остаётся на месте. Проверенная версия выводится в stdout. Записывайте её в отдельный файл. При наличии импортов он должен находиться рядом с зависимостями.
+The original file remains unchanged. The checked version is written to stdout. Save it to a separate file. If it has imports, the file must be located alongside its dependencies.
 
-## Пример скалярной функции
+## Scalar function example
 
 ```p
 fn int clamp int x lo hi
@@ -42,37 +42,37 @@ test 15 0 9 9
 test 4 3 3 3
 ```
 
-Функция ограничивает `x` интервалом от `lo` до `hi`. Предусловие исключает перевёрнутый интервал. Постусловие проверяет точный ответ во всех трёх случаях. Если сигнатура, условия и тесты уже заданы, модели достаточно написать `min hi max lo x`.
+The function clamps `x` to the interval from `lo` to `hi`. The precondition excludes inverted intervals. The postcondition checks the exact result in all three cases. With the signature, contracts, and tests already supplied, the model only needs to write `min hi max lo x`.
 
-## Карта проекта
+## Project map
 
-| Материал | Что там находится |
+| Material | Contents |
 |---|---|
-| [Руководство 0.3](docs/release-0.3.md) | Составные значения, коллекции, проверка JSON и управление памятью |
-| [Руководство 0.2](docs/release-0.2.md) | Модули, вызовы, ограничения, локальная генерация и тесты |
-| [Руководство 0.1](docs/release-0.1.md) | Скалярное ядро первого выпуска и миграция с эксперимента |
-| [Спецификация языка](docs/language.md) | Синтаксис, типы, видимость, порядок вычислений, контракты, модули и детерминированность |
-| [Интерфейс компилятора](docs/protocol.md) | Команды, ввод-вывод, диагностика, пропуски и формальная проверка |
-| [Пошаговый план](docs/compiler.md) | Архитектура, 14 шагов от исходной проверки до 1.0, критерии готовности и первая итерация |
-| [Грамматика Lark](spec/language.lark) | Разбираемое описание структуры программы |
-| [Схема диагностик](spec/diagnostic.schema.json) | Обязательные поля и допустимые сочетания кодов с фазами |
-| [Корпус проверок](spec/cases.json) | 31 пример отказа при проверке и 30 примеров исполнения с ожидаемыми результатами |
-| [Примеры ядра](examples/core) | Совместимы с прототипом и новой версией |
-| [Примеры 0.1](examples/scalar) | Безопасное деление, проверки контрактов, порядок ошибок |
-| [Модули](examples/modules) и [заготовки](examples/editor) | Примеры версии 0.2 для компилятора и редактора |
-| [Примеры спецификации](examples/v1) | Программы с модулями, коллекциями, вариантами, диапазонами и рекурсией, доступные с версии 0.3 |
-| [Исходный эксперимент](experiment/README.md) | Компиляция через GCC и измерение размера программ на четырёх токенизаторах |
+| [Guide 0.3](docs/release-0.3.md) | Composite values, collections, JSON validation, and memory management |
+| [Guide 0.2](docs/release-0.2.md) | Modules, calls, contracts, local generation, and tests |
+| [Guide 0.1](docs/release-0.1.md) | Scalar core and migration from the experiment |
+| [Language specification](docs/language.md) | Syntax, types, visibility, evaluation order, contracts, modules, and determinism |
+| [Compiler interface](docs/protocol.md) | Commands, I/O, diagnostics, holes, and formal verification |
+| [Implementation plan](docs/compiler.md) | Architecture, 14 steps to 1.0, readiness criteria, and the first iteration |
+| [Lark grammar](spec/language.lark) | Parsable description of program structure |
+| [Diagnostic schema](spec/diagnostic.schema.json) | Required fields and valid combinations of codes and phases |
+| [Test corpus](spec/cases.json) | 31 static rejection cases and 30 execution cases with expected results |
+| [Core examples](examples/core) | Compatible with the prototype and the new version |
+| [Examples 0.1](examples/scalar) | Safe division, contract checks, and error ordering |
+| [Modules](examples/modules) and [templates](examples/editor) | Version 0.2 compiler and editor examples |
+| [Specification examples](examples/v1) | Programs with modules, collections, variants, ranges, and recursion |
+| [Original experiment](experiment/README.md) | GCC compilation and program size measurements with four tokenizers |
 
-## Как проверить реализацию
+## Checking the implementation
 
-Скрипт [tools/ci.sh](tools/ci.sh) запускает тесты прототипа, проверку документации, 61 сценарий спецификации, тесты компилятора, проверки памяти, пробные нативные запуски и эксперимент с префиксами. Нужен GCC с поддержкой AddressSanitizer и UndefinedBehaviorSanitizer. Если Lark и jsonschema отсутствуют, скрипт устанавливает их через pip во временный каталог.
+The [CI script](tools/ci.sh) runs prototype tests, documentation checks, 61 specification cases, compiler tests, memory checks, native test runs, and the prefix experiment. GCC must support AddressSanitizer and UndefinedBehaviorSanitizer. If Lark and jsonschema are missing, the script installs them with pip into a temporary directory.
 
 ```sh
 ./tools/ci.sh
 ```
 
-Контракты проверяются при исполнении. Формальное доказательство контрактов и собственные оптимизации IR входят в [план выпуска 0.4](docs/compiler.md).
+Contracts are checked at runtime. Formal contract proofs and native IR optimizations are part of the [0.4 plan](docs/compiler.md).
 
-## Что определяет успех
+## Measuring success
 
-Сравниваем количество всех токенов на решённую задачу, долю корректных первых попыток, время и понимание кода. Исходные замеры измеряли длину 12 коротких программ. Для вывода о пользе языка при генерации нужен отдельный эксперимент на моделях, описанный в шаге 12 плана.
+We compare total tokens per solved task, first-attempt correctness, time, and code comprehension. The original measurements covered the length of 12 short programs. Assessing the language's benefit for code generation requires a separate model experiment, described in step 12 of the plan.

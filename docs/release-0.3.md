@@ -1,10 +1,10 @@
-# Компилятор .p 0.3.0
+# .p compiler 0.3.0
 
-Выпуск закрывает шаги 8 и 9 [плана](compiler.md). Сборка использует Python 3.12+ и GCC в Linux или WSL. Генератор выпускает самостоятельную единицу трансляции C11. Бинарный файл читает один массив JSON со стандартного ввода. Ему достаточно системной библиотеки C.
+This release completes steps 8 and 9 of the [compiler plan](compiler.md). Builds use Python 3.12+ and GCC on Linux or WSL. The generator emits a standalone C11 translation unit. The executable reads one JSON array from stdin and requires only the system C library.
 
-## Заказ из двух модулей
+## An order across two modules
 
-[prices.p](../examples/v1/prices.p) объявляет запись `Item` и функцию `cost`. [order.p](../examples/v1/order.p) импортирует их и вычисляет остаток бюджета. Вот функция, которая считает стоимость всех позиций.
+[prices.p](../examples/v1/prices.p) declares the `Item` record and the `cost` function. [order.p](../examples/v1/order.p) imports them and computes the remaining budget. This function sums the cost of all items.
 
 ```p
 use prices
@@ -17,7 +17,7 @@ out >= result 0
 test [vec prices.Item (prices.Item 9 3) (prices.Item 5 1)] 32
 ```
 
-Соберите полное приложение из корня проекта.
+Build the application from the project root.
 
 ```sh
 mkdir -p build
@@ -29,21 +29,21 @@ mkdir -p build
 printf '%s\n' '[[{"price":9,"count":3},{"price":5,"count":1}],50]' | ./build/order
 ```
 
-Встроенные тесты обоих модулей дают `{"passed":8,"failed":0}`. Последний запуск печатает `18`. При неверном типе поля оболочка возвращает `E_INPUT` до вызова `main`. Отрицательная цена имеет допустимый тип, но нарушает предусловие `prices.cost` и даёт `E_IN` с привязкой к `prices.p`.
+The built-in tests of both modules return `{"passed":8,"failed":0}`. The last invocation prints `18`. An incorrectly typed field produces `E_INPUT` before `main` is called. A negative price has a valid type but violates the precondition of `prices.cost`, producing `E_IN` at a location in `prices.p`.
 
-## Значения и операции
+## Values and operations
 
-| Возможность | Правило |
+| Feature | Rule |
 |---|---|
-| `range L H` | `bound` проверяет константу, `fit` возвращает вариант с результатом проверки, `wide` явно преобразует значение в `int`. Границы включены. |
-| `pair A B` и записи | У пары есть `first` и `second`. У записи есть позиционный конструктор и доступ по имени поля. Тип записи определяется модулем и именем. Циклы в определениях запрещены. |
-| `opt T` и `res T E` | `match` проверяет тег и вычисляет только одну ветвь. Значение `err` возвращается с кодом завершения 0. |
-| `str` | Длина и индекс измеряются в скалярных значениях Unicode. Нормализации нет. Составной символ может занимать несколько позиций. |
-| `vec T` и `array N T` | `at` возвращает `opt T`. `to_vec` снимает ограничение длины, `fix N` проверяет длину. `zip` останавливается по более короткой последовательности. |
-| Обход | `map` сохраняет форму контейнера, `filter` возвращает вектор. `find` останавливается на первом совпадении. `fold` и `sum` обходят элементы слева направо. `repeat` вычисляет оба аргумента до проверки счётчика. |
-| Сравнение и копирование | `==` и `!=` сравнивают значения одного типа по содержимому. `sort` сортирует копию. `push` и `concat` оставляют операнды неизменными. |
+| `range L H` | `bound` checks a constant, `fit` returns an optional checked conversion, and `wide` explicitly converts to `int`. Bounds are inclusive. |
+| `pair A B` and records | Pairs have `first` and `second`. Records have positional constructors and named field access. Record identity includes the module and type name. Cyclic definitions are forbidden. |
+| `opt T` and `res T E` | `match` checks the tag and evaluates only one branch. An `err` value returns normally with exit code 0. |
+| `str` | Length and indexing use Unicode scalar values. No normalization is performed. A composed character may occupy several positions. |
+| `vec T` and `array N T` | `at` returns `opt T`. `to_vec` removes the length constraint and `fix N` checks the length. `zip` stops at the shorter sequence. |
+| Traversal | `map` preserves container shape, and `filter` returns a vector. `find` stops at the first match. `fold` and `sum` traverse left to right. `repeat` evaluates both arguments before checking the count. |
+| Comparison and copying | `==` and `!=` compare same-type values structurally. `sort` sorts a copy. `push` and `concat` leave operands unchanged. |
 
-Полные правила и сигнатуры приведены в [спецификации](language.md). Команды для [вариантов](../examples/v1/types.p) и [коллекций](../examples/v1/collections.p) можно запускать по отдельности.
+See the [specification](language.md) for complete rules and signatures. Run the [variant](../examples/v1/types.p) and [collection](../examples/v1/collections.p) examples independently.
 
 ```sh
 printf '[3,0]\n' | ./bin/p run examples/v1/types.p --entry divide
@@ -51,29 +51,29 @@ printf '["я🙂"]\n' | ./bin/p run examples/v1/collections.p --entry size
 printf '[[2,4,8],-1,99]\n' | ./bin/p run examples/v1/collections.p --entry pick
 ```
 
-Результаты по порядку — `{"err":"zero"}`, `2` и `99`. Для сравнения, деление `-2147483648` на `-1` в `divide` даёт ошибку исполнения `E_OVERFLOW`, пустой stdout и код завершения 3.
+The results are `{"err":"zero"}`, `2`, and `99` respectively. Dividing `-2147483648` by `-1` in `divide` produces `E_OVERFLOW`, empty stdout, and exit code 3.
 
-## Исполнение и владение
+## Runtime and ownership
 
-[Проверка объявлений](../src/p/declarations.py) разрешает зависимости записей до проверки тел. `interface` выводит список `records` с полями в порядке объявления. Изменение схемы импортированной записи обновляет зависимые сигнатуры и инвалидирует результаты проверки клиентов. [Верификатор IR](../src/p/ir/verify.py) проверяет типы операций, соответствие сигнатур и доступ к содержимому варианта только на ребре с подходящим тегом.
+[Declaration checking](../src/p/declarations.py) resolves record dependencies before checking bodies. `interface` emits `records` with fields in declaration order. Changing an imported record schema updates dependent signatures and invalidates client checking results. The [IR verifier](../src/p/ir/verify.py) checks operation types, signature agreement, and access to variant payloads only along edges with the matching tag.
 
-[Генератор](../src/p/backend/instructions.py) создаёт для каждого обхода цикл с прямым переходом к известной функции. Счётчик и аккумулятор живут в кадре вызывающей функции. Для рекурсии и вызовов внутри обходов действует общий предел в 1024 активных вызова.
+The [generator](../src/p/backend/instructions.py) emits a loop for each traversal, calling the known function directly. The counter and accumulator live in the caller's frame. Recursion and calls within traversals share the limit of 1024 active calls.
 
-[Среда исполнения](../runtime/values.h) хранит составные данные в неизменяемых блоках со счётчиком ссылок и номером дескриптора типа. Строки хранят отдельно количество байтов и скалярных значений.
+The [runtime](../runtime/values.h) stores composite values in immutable, reference-counted blocks with a type descriptor ID. Strings track byte and scalar counts separately.
 
-- Входной аргумент, параметр блока, результат проекции и элемент контейнера владеют своей ссылкой. Передача уже существующего значения в новый слот увеличивает счётчик.
-- Возврат сохраняет ссылку до очистки кадра. Вызывающий код принимает её в свой слот. Замена аккумулятора освобождает его прежнее значение.
-- Промежуточный буфер `map` или `filter` принадлежит текущему кадру до завершения операции. Программа не может изменить его или получить доступ к частичному результату.
-- При отказе освобождаются все активные кадры. [Оболочка JSON](../runtime/json.h) освобождает также частично прочитанные аргументы и результаты тестов. При неверном вводе поле `path` может указывать номер аргумента, например `/0`.
+- Input arguments, block parameters, projection results, and container elements own references. Copying an existing value into a new slot increments its reference count.
+- Return retains the reference until frame cleanup. The caller adopts it into its slot. Replacing an accumulator releases its previous value.
+- An intermediate `map` or `filter` buffer belongs to the current frame until the operation completes. Programs cannot mutate it or access partial results.
+- Failure releases all active frames. The [JSON wrapper](../runtime/json.h) also releases partially read arguments and test results. On invalid input, `path` may identify an argument, such as `/0`.
 
-## Проверка выпуска
+## Release checks
 
 ```sh
 ./tools/ci.sh
 ```
 
-Для отдельного прогона корпуса с установленными зависимостями из [tools/requirements.txt](../tools/requirements.txt) выполните `python3 tools/check_spec.py --compiler ./bin/p --release 0.3`. Корпус содержит 61 сценарий. Сценарии исполнения проверяются при `-O0` и `-O2`. [Дополнительные тесты](../tests/test_values.py) сравнивают нативные программы с [эталонным исполнителем](../src/p/reference.py) и проверяют повреждённый JSON, работу редактора и кэша типов.
+With the dependencies from [tools/requirements.txt](../tools/requirements.txt) installed, run `python3 tools/check_spec.py --compiler ./bin/p --release 0.3`. The corpus contains 61 cases. Execution cases are checked at both `-O0` and `-O2`. [Additional tests](../tests/test_values.py) compare native programs with the [reference interpreter](../src/p/reference.py) and exercise malformed JSON, editor behavior, and the type cache.
 
-`python3 tools/check_memory.py` требует GCC с AddressSanitizer, LeakSanitizer и UndefinedBehaviorSanitizer. [Проверка памяти](../tools/check_memory.py) включает все восемь кодов ошибок исполнения, ошибки чтения, остановку на первом несовпадении теста и последовательный отказ отдельных выделений памяти. Для `E_SIZE` тестовый C-код передаёт объект с длиной `INT32_MAX` без размещения гигантского массива. Так проверяется отказ до обращения к элементам.
+`python3 tools/check_memory.py` requires GCC with AddressSanitizer, LeakSanitizer, and UndefinedBehaviorSanitizer. The [memory checks](../tools/check_memory.py) cover all eight runtime error codes, input errors, stopping at the first test mismatch, and successive individual allocation failures. For `E_SIZE`, test C code supplies an object with length `INT32_MAX` without allocating a huge array. This checks that the operation fails before accessing elements.
 
-Контракты исполняются при каждом вызове. Формальная проверка `verify` и оптимизации на уровне IR запланированы в версии 0.4.
+Contracts run on every call. Formal `verify` support and IR-level optimizations are planned for 0.4.

@@ -1,85 +1,85 @@
-# Интерфейс компилятора, среды исполнения и модели
+# Compiler, runtime, and model interface
 
-Проект протокола 1 для [семантики .p 1.0](language.md). В [версии 0.3](release-0.3.md) доступны все перечисленные ниже команды, кроме `verify`. Составные данные поддерживаются в сигнатурах, JSON, контрактах и тестах.
+This is the draft of protocol version 1 for the [.p 1.0 specification](language.md). [Release 0.3](release-0.3.md) supports all commands listed below except `verify`. Composite values are supported in signatures, JSON input and output, contracts, and tests.
 
-## 1. Команды
+## 1. Commands
 
-`p` — рабочее имя исполняемого файла. Вместо глобальной установки достаточно локального `./bin/p`. Все команды используют один и тот же анализ исходника и зафиксированную в выпуске версию языка. Сборка не меняет исходники.
+`p` is the executable name used throughout this document. Run `./bin/p` from the project root without a global installation. All commands use the same source analysis and the language version associated with the release. Builds leave source files unchanged.
 
-| Команда | Действие | stdout при успехе |
+| Command | Action | stdout on success |
 |---|---|---|
-| `p check FILE` | Проверить граф зависимостей, все тела и тестовые константы без вызова C-компилятора | Пусто |
-| `p fmt FILE` | Напечатать канонический текст, в том числе с пропусками | Исходник |
-| `p fmt FILE --check` | Сравнить файл с результатом форматирования | Пусто |
-| `p interface FILE` | Выгрузить сигнатуры, схемы типов и контракты без реализации | JSON |
-| `p holes FILE` | Собрать ограничения для каждого `?` | По объекту JSON на строку |
-| `p holes FILE --context` | Показать текущий раздел, контракт и доступные вызовы | По объекту JSON на пропуск |
-| `p fill FILE --hole N` | Прочитать одно выражение со stdin, проверить подстановку и напечатать новую версию файла | Исходник |
-| `p fill FILE --batch` | Прочитать JSON-объект с номерами пропусков и выражениями, проверить все замены на одном снимке | Исходник |
-| `p build FILE --entry NAME -o PATH` | Создать нативный исполняемый файл | Пусто |
-| `p run FILE --entry NAME` | Собрать временный исполняемый файл, передать ему стандартные потоки | Один результат JSON |
-| `p test FILE` | Собрать и выполнить встроенные тесты всех модулей | Объект со счётчиками `passed` и `failed` |
-| `p verify FILE` | Проверить поддерживаемые доказательные обязательства | Объекты со статусом по функциям |
+| `p check FILE` | Check the dependency graph, function bodies, and test constants without invoking a C compiler | Empty |
+| `p fmt FILE` | Print canonical source, including any holes | Source |
+| `p fmt FILE --check` | Compare the file with its formatted form | Empty |
+| `p interface FILE` | Export signatures, type schemas, and contracts without implementations | JSON |
+| `p holes FILE` | Collect constraints for each `?` | One JSON object per line |
+| `p holes FILE --context` | Include the current section, contract, and available calls | One JSON object per hole |
+| `p fill FILE --hole N` | Read one expression from stdin, validate the substitution, and print the updated source | Source |
+| `p fill FILE --batch` | Read a JSON object mapping hole IDs to expressions and validate all replacements against the same snapshot | Source |
+| `p build FILE --entry NAME -o PATH` | Create a native executable | Empty |
+| `p run FILE --entry NAME` | Build a temporary executable and forward the standard streams | One JSON result |
+| `p test FILE` | Build and run the built-in tests of all modules | An object with ` passed` and ` failed` counts |
+| `p verify FILE` | Check supported proof obligations | Status objects per function |
 
-У `build` и `run` при отсутствии `--entry` выбирается `main` корневого модуля. Отсутствие выбранной функции даёт `E_ENTRY`. Остальные команды не требуют `main`. Ключи `--emit c` и `--emit ir` у `build` вместо бинарного файла сохраняют выбранное представление в `PATH`. Режимы `-O0` и `-O2` должны иметь одинаковое наблюдаемое поведение. По умолчанию действует `-O0`. Запись результата сборки атомарная после всех проверок. Путь вывода не может совпадать ни с одним исходником, включая ссылки на один файл.
+Without `--entry`, ` build` and ` run` select ` main` in the root module. A missing entry point produces ` E_ENTRY`. Other commands do not require ` main`. With ` build`, `--emit c` and `--emit ir` write the selected representation to ` PATH` instead of an executable. `-O0` and `-O2` must have identical observable behavior. The default is `-O0`. The build writes its output atomically after all checks succeed. The output path must not refer to any source file, including through a link.
 
-Коды завершения фиксированы. `0` — успех, `1` — ошибка исходника, подстановки или отличие при `fmt --check`, `2` — несовпадение теста, `3` — ошибка входных данных или исполнения, `4` — доказательство не получено, `64` — неправильные аргументы команды, `70` — отказ инструментов или среды. Наличие корректно описанных пропусков у `holes` и оставшихся пропусков у `fill` само по себе считается успехом. В случае ошибки диагностика направляется в stderr. Процесс тестов останавливается на первом несовпадении и печатает объект счётчиков также при коде 2.
+Exit codes are fixed. `0` means success, `1` a source or substitution error or a formatting mismatch, `2` a test mismatch, `3` an input or runtime error, `4` an unproved obligation, `64` invalid command arguments, and `70` a tool or environment failure. Reporting valid holes with ` holes` or leaving holes after ` fill` counts as success. Errors are reported on stderr. The test runner stops at the first mismatch and prints its count object even when it exits with code 2.
 
-## 2. Граница чистого кода
+## 2. Pure program input and output
 
-Нативная программа принимает ровно один массив JSON в UTF-8 со stdin и возвращает одно значение JSON с LF в stdout. Позиции массива в точности соответствуют параметрам точки входа. У функции без параметров вход `[]`. Хвост из пробельных символов разрешён. Лишнее значение, повторяющиеся ключи, несовпадение формы или типа, невалидные строки и числа вне границ дают `E_INPUT` до исполнения. Проверка слева направо по схеме функции, поля записей в порядке объявления. Аргументы командной строки программы не передаются в ядро.
+The native program reads exactly one UTF-8 JSON array from stdin and writes one JSON value followed by LF to stdout. Array positions correspond to entry-point parameters. A function without parameters takes `[]`. Trailing whitespace is allowed. Extra values, duplicate keys, shape or type mismatches, invalid strings, and out-of-range numbers produce ` E_INPUT` before execution. Validation proceeds left to right in signature order and in declaration order for record fields. Command-line arguments are not passed to the pure program.
 
-| Тип | Внешнее представление |
+| Type | JSON representation |
 |---|---|
-| `int`, `range` | Число по правилам целого литерала языка без дроби или экспоненты |
-| `bool`, `str` | Логическое значение или строка JSON в пределах алфавита языка |
-| `array`, `vec` | Массив элементов. Для `array` требуется точное совпадение длины |
-| `pair A B` | Двухэлементный массив |
-| Запись | Объект с точным набором полей. Порядок при вводе свободный, при выводе по объявлению |
-| `opt T` | `{"none":true}` либо `{"some":значение}` |
-| `res T E` | `{"ok":значение}` либо `{"err":значение}` |
+| `int`, ` range` | An integer literal without a fraction or exponent |
+| `bool`, ` str` | A Boolean or a string within the language's character set |
+| `array`, ` vec` | An array of elements. For ` array`, the length must match exactly |
+| `pair A B` | A two-element array |
+| Record | An object with exactly the declared fields. Input field order is unrestricted, and output follows declaration order |
+| `opt T` | `{"none":true}` or `{"some":value}` |
+| `res T E` | `{"ok":value}` or `{"err":value}` |
 
-Печать компактная, без пробелов вне строк, с прямыми Unicode-символами и пятью экранированиями исходного языка. `null` отсутствует. Ошибка `err` типа `res` возвращается как штатный результат с кодом 0. При аварии программы stdout пуст.
+Output is compact, with no whitespace outside strings, literal Unicode characters, and the five escape sequences supported by the source language. There is no `null` value. An ` err` value of type ` res` is a normal result and exits with code 0. On a runtime failure, stdout is empty.
 
 ```sh
 p build examples/v1/order.p -o ./order
 printf '%s\n' '[[{"price":9,"count":3},{"price":5,"count":1}],50]' | ./order
 ```
 
-Ожидается `18`. Программа сначала получает стоимости `27` и `5`, затем вычитает их сумму из бюджета `50`. Внешняя оболочка может хранить историю входов и повторять вычисление. Доступа из исходного кода к скрытой истории нет.
+The expected output is `18`. The program computes costs of `27` and `5` and subtracts their sum from the budget of `50`. An external wrapper can retain input history and repeat the computation. Source code has no access to that history.
 
-## 3. Диагностика
+## 3. Diagnostics
 
-[JSON Schema](../spec/diagnostic.schema.json) задаёт поля и соответствие кодов фазам. Каждый объект занимает одну строку без цветовых кодов и трассировки хоста. Порядок ключей значения не имеет. Обязательны версия `v`, `phase`, `code`, относительное имя `file` от корня сборки, `line`, `col` и полуоткрытый диапазон байтов `[start,end)` в исходном UTF-8 до замены CRLF. Нумерация байтов с нуля, строк и колонок с единицы. Колонка считает скалярные значения, табуляция считается за одно. На EOF диапазон пуст. При ошибке кодировки колонка следует за последним корректным символом. При отсутствии привязки `file` пуст и все четыре числа равны нулю.
+The [JSON Schema](../spec/diagnostic.schema.json) defines the fields and valid code–phase combinations. Each diagnostic occupies one line, without color codes or host tracebacks. Key order is insignificant. Required fields include the version `v`, ` phase`, ` code`, the file path ` file` relative to the build root, ` line`, ` col`, and the half-open byte range `[start,end)` in the original UTF-8 source before CRLF normalization. Byte offsets start at zero. Lines and columns start at one. Columns count Unicode scalar values, with each tab counting as one. At EOF the range is empty. For an encoding error, the column follows the last valid character. An unlocated diagnostic has an empty ` file` and four zero location numbers.
 
-Для файла `bad.p` с текстом `fn int f int x`, LF, `return + x true` и LF диапазон указывает на `true`.
+For `bad.p` containing ` fn int f int x`, LF, ` return + x true`, and LF, the range points to ` true`.
 
 ```json
 {"v":1,"phase":"check","code":"E_TYPE","file":"bad.p","line":2,"col":12,"start":26,"end":30,"exp":"int","got":"bool"}
 ```
 
-| Фаза | Коды и правила |
+| Phase | Codes and meaning |
 |---|---|
-| `lex` | `E_UTF8` — кодировка или BOM, `E_LEX` — символ, формат или граница лексемы |
-| `parse` | `E_SYNTAX` — неожиданная лексема или конец, `E_DEPTH` — предел дерева |
-| `check` | `E_MODULE`, `E_IMPORT_CYCLE`, `E_DUP`, `E_UNKNOWN`, `E_SCOPE`, `E_REPEAT_TYPE`, `E_TYPE_CYCLE`, `E_FIELD` — объявления и ссылки |
-| `check` | `E_TYPE`, `E_ARITY`, `E_RANGE`, `E_LENGTH`, `E_LITERAL`, `E_FAIL_CODE`, `E_ENTRY` — несовместимые типы или число аргументов, неверные границы, длина, тестовая константа, код ожидаемой ошибки или точка входа |
-| `check` | `E_UNSUPPORTED` — конструкция из более поздней версии языка, `reason` содержит текущую версию подмножества |
-| `edit` | `E_HOLE` — пропуск, `E_PATCH` — недопустимая замена или неизвестный номер |
-| `build` | `E_BACKEND` — ошибка генерации, компиляции C или компоновки |
-| `input` | `E_INPUT`, поле `path` при наличии указывает путь к неверному аргументу, например `/0/1/count` |
-| `run` | `E_IN`, `E_ASSERT`, `E_OUT`, `E_OVERFLOW`, `E_DIV_ZERO`, `E_SIZE`, `E_COUNT`, `E_CALL_DEPTH`. Только эти коды разрешены в `fails` |
-| `test` | `E_TEST` — несовпадение. `exp` и `got` содержат объекты `{"value":…}` либо `{"error":…}` |
-| `verify` | `E_COUNTEREXAMPLE`, `E_UNPROVED`, `E_VACUOUS` — контрпример, нет доказательства, пустая область допустимых входов |
-| `tool` | `E_USAGE`, `E_IO`, `E_RESOURCE`, `E_INTERNAL` — вызов инструмента, файловая система, ресурсы, внутренняя ошибка |
+| `lex` | ` E_UTF8` for encoding or BOM errors, ` E_LEX` for invalid characters, formats, or token boundaries |
+| `parse` | ` E_SYNTAX` for an unexpected token or EOF, ` E_DEPTH` for the tree depth limit |
+| `check` | ` E_MODULE`, ` E_IMPORT_CYCLE`, ` E_DUP`, ` E_UNKNOWN`, ` E_SCOPE`, ` E_REPEAT_TYPE`, ` E_TYPE_CYCLE`, ` E_FIELD` for declaration and name resolution errors |
+| `check` | ` E_TYPE`, ` E_ARITY`, ` E_RANGE`, ` E_LENGTH`, ` E_LITERAL`, ` E_FAIL_CODE`, ` E_ENTRY` for type, argument count, bounds, length, test literal, expected error code, or entry-point errors |
+| `check` | ` E_UNSUPPORTED` for a construct from a later language version. ` reason` gives the current subset version |
+| `edit` | ` E_HOLE` for a hole, ` E_PATCH` for an invalid replacement or unknown hole ID |
+| `build` | ` E_BACKEND` for code generation, C compilation, or linking errors |
+| `input` | ` E_INPUT`. When present, ` path` identifies the invalid argument, for example `/0/1/count` |
+| `run` | ` E_IN`, ` E_ASSERT`, ` E_OUT`, ` E_OVERFLOW`, ` E_DIV_ZERO`, ` E_SIZE`, ` E_COUNT`, ` E_CALL_DEPTH`. Only these codes are permitted in ` fails` |
+| `test` | ` E_TEST` for a mismatch. ` exp` and ` got` contain `{"value":…}` or `{"error":…}` |
+| `verify` | ` E_COUNTEREXAMPLE`, ` E_UNPROVED`, ` E_VACUOUS` for a counterexample, missing proof, or empty valid input domain |
+| `tool` | ` E_USAGE`, ` E_IO`, ` E_RESOURCE`, ` E_INTERNAL` for invocation, filesystem, resource, or internal errors |
 
-`E_TYPE` содержит ожидаемый и полученный тип в канонической записи, `E_ARITY` — два числа. Для ошибки в условии указывается проблемная операция, для ложного условия само слово `in`, `assert` или `out`. Расхождение в тесте адресуется к `test`. При вложенном вызове сохраняется место первичного сбоя и при наличии `fn` — квалифицированное имя функции.
+`E_TYPE` includes the expected and actual types in canonical form. ` E_ARITY` includes two counts. A failure while evaluating a condition points to the failing operation. A false condition points to ` in`, ` assert`, or ` out` itself. A test mismatch points to ` test`. A nested call retains the original failure location and, when available, the qualified function name in ` fn`.
 
-Для воспроизводимости модули обходятся в глубину по порядку `use`. При загрузке каждый файл сначала целиком лексируется и разбирается. Обратное ребро в активную вершину завершает обход с ошибкой. Далее зависимости идут раньше импортёра, каждый модуль один раз. Вначале проверяются объявления и типы, затем тела и тестовые данные в порядке текста, затем точка входа. Внутри выражения проверяются имена и арность перед аргументами, аргументы слева направо. По умолчанию передаётся только первая ошибка. При корректной структуре с пропусками сначала сообщается независимая от пропусков статическая ошибка, при её отсутствии первый `E_HOLE`. Тесты запускаются в том же порядке модулей и объявлений.
+For reproducibility, modules are traversed depth first in `use` order. Each file is fully lexed and parsed when loaded. An edge back to an active vertex ends traversal with an error. Dependencies precede their importers, and each module is processed once. Declarations and types are checked first, followed by bodies and test data in source order, then the entry point. Within an expression, names and arity are checked before arguments, which are checked left to right. Only the first error is reported by default. In structurally valid source with holes, an independent static error takes precedence over the first ` E_HOLE`. Tests run in the same module and declaration order.
 
-### Короткая форма для модели
+### Compact diagnostics for models
 
-У команд `check`, `holes` и `fill` ключ `--compact` выбирает проекцию протокола 1 для диагностики и объектов пропусков. Форма каждой строки фиксирована — массив `[code,file,start,end,exp,got]`. Для отсутствующего значения используется `null`. При `E_HOLE` в последней позиции передаётся массив `[hole,scope,related]`, у независимого пропуска `related` равен `[]`. Успешный вывод исходника командой `fill` не меняется.
+For `check`, ` holes`, and ` fill`, `--compact` selects the compact projection of protocol 1. Each line is an array of the form `[code,file,start,end,exp,got]`. Missing values are represented by ` null`. For ` E_HOLE`, the last element is `[hole,scope,related]`; an independent hole has an empty ` related` array. Successful ` fill` output remains source text.
 
 ```json
 ["E_TYPE","bad.p",26,30,"int","bool"]
@@ -89,19 +89,19 @@ printf '%s\n' '[[{"price":9,"count":3},{"price":5,"count":1}],50]' | ./order
 ["E_HOLE","choose.p",32,33,"bool",[0,{"x":"int","y":"int"},[]]]
 ```
 
-Клиенту нужен тот же снимок UTF-8. Из него восстанавливаются строка и колонка. Фаза определяется кодом. Другие необязательные детали при проекции отбрасываются. На приведённой ошибке типов без завершающего LF полная форма заняла 43 токена `o200k_base`, короткая — 15. У Qwen2.5-Coder получилось 46 и 17 соответственно. Это локальный замер стоимости одной диагностики.
+The client needs the same UTF-8 snapshot to recover line and column. The code determines the phase. Other optional details are omitted. For the type error above, the full form used 43 `o200k_base` tokens without a final LF and the compact form used 15. Qwen2.5-Coder used 46 and 17 respectively. This is a local measurement for one diagnostic.
 
-## 4. Интерфейс для генерации
+## 4. Code generation interface
 
-`interface` выдаёт объект с `v`, `module`, `uses`, `records` и `functions` в исходном порядке. Список `uses` содержит имена модулей. Для записи передаются `name` и `fields`, для функции — `name`, `args`, `ret`, `in` и `out`. Поля и параметры представлены парами строк «имя, тип». У отсутствующего контракта значение `null` в метаданных. Контракты сериализуются как канонические выражения. Это метаданные инструмента, отдельно от значений программы.
+`interface` returns an object with ` v`, ` module`, ` uses`, ` records`, and ` functions` in source order. ` uses` lists module names. Records contain ` name` and ` fields`; functions contain ` name`, ` args`, ` ret`, ` in`, and ` out`. Fields and parameters are pairs of strings containing the name and type. An absent contract is ` null` in the metadata. Contracts are serialized as canonical expressions. These metadata values are separate from program values.
 
 ```json
 {"v":1,"module":"limits","uses":[],"records":[],"functions":[{"name":"clamp","args":[["x","int"],["lo","int"],["hi","int"]],"ret":"int","in":"<= lo hi","out":"== result if < x lo lo if > x hi hi x"}]}
 ```
 
-`holes` проверяет граф. Зависимости должны быть завершены. Для каждого пропуска корневого файла выдаётся объект `E_HOLE` в порядке байтовых смещений. В этом режиме такие объекты составляют **данные stdout**. Номера `hole` начинаются с нуля и действуют для данной версии текста. Поле `scope` содержит только видимые значения. Сигнатуры запрашиваются через `interface` отдельно.
+`holes` checks the dependency graph. Dependencies must be complete. It emits an ` E_HOLE` object for each hole in the root file, ordered by byte offset. In this mode these objects are stdout data. Hole IDs start at zero and apply to the current text version. ` scope` contains only visible values. Request signatures separately with ` interface`.
 
-Для файла `choose.p` с содержимым ниже ожидается логическое условие.
+For the following `choose.p`, the hole expects a Boolean condition.
 
 ```p
 fn int choose int x y
@@ -112,21 +112,21 @@ return if ? x y
 {"v":1,"phase":"edit","code":"E_HOLE","file":"choose.p","line":2,"col":11,"start":32,"end":33,"hole":0,"exp":"bool","scope":{"x":"int","y":"int"}}
 ```
 
-Если единственного типа ещё нет, `exp` равен `null`. В `related` перечисляются другие номера, обязанные иметь тот же тип. Для `== ? ?` они связаны друг с другом. Редактор не угадывает `int` и не отвергает корректное продолжение из-за неполных сведений.
+If there is no unique expected type yet, `exp` is ` null`. ` related` lists other holes required to have the same type. The holes in `== ? ?` are related. The editor does not assume ` int` or reject a valid continuation on the basis of incomplete information.
 
-`fill` принимает ровно одно выражение без комментариев и новых пропусков. Заменяется только диапазон выбранного `?` исходного снимка. Повторный разбор должен сохранить всё дерево за пределами узла. При несовпадении формы выдаётся `E_PATCH`, при неверном типе выражения — `E_TYPE`. Прочие пропуски допускаются и после замены нумеруются заново. Клиент проверяет актуальность снимка перед применением. Успешная подстановка не доказывает верность алгоритма.
+`fill` accepts exactly one expression without comments or new holes. It replaces only the selected `?` range in the original snapshot. Reparsing must preserve the tree outside that node. A shape mismatch produces ` E_PATCH`; an incorrect expression type produces ` E_TYPE`. Other holes may remain and are renumbered after replacement. The client must check that the snapshot is still current before applying the result. A successful substitution does not establish algorithmic correctness.
 
-Для генерации фиксируются неизменяемые сигнатура, контракты и внешние тесты. Модель получает интерфейс и участок кода рядом с пропуском. После подстановки выполняются `check`, `test` и скрытые проверки. При доступе к декодеру можно ограничивать допустимые продолжения. Кандидат проверяется как последовательность байтов с временным состоянием лексера и парсера. Он может содержать часть имени, несколько лексем или часть символа UTF-8. Окончание генерации допустимо только при завершённом выражении. При неизвестном типе ограничение откладывается.
+For generation, freeze the signature, contracts, and external tests. Give the model the interface and the source near the hole. After substitution, run `check`, ` test`, and hidden checks. If the decoder is accessible, constrain valid continuations by checking each candidate byte sequence against a temporary lexer and parser state. A candidate may contain part of an identifier, several tokens, or part of a UTF-8 character. Generation may end only after a complete expression. Defer a type constraint when its type is unknown.
 
-## 5. Формальная проверка
+## 5. Formal verification
 
-Первый профиль `verify` охватывает нерекурсивный скалярный код с `int`, `bool`, условиями, утверждениями и ациклическими вызовами внутри того же профиля. Для функции проверяются определённость предусловия на всех типизированных входах, существование допустимого входа, отсутствие аварий, соблюдение условий вызываемых функций и истинность постусловия на допустимых входах. При отсутствии `out` проверяется только безопасность исполнения и явно заданные утверждения.
+The initial `verify` profile covers nonrecursive scalar code with ` int`, ` bool`, conditions, assertions, and acyclic calls within the profile. For each function, verification checks that the precondition is defined for all typed inputs, that at least one valid input exists, that execution cannot fail, that callee preconditions hold, and that the postcondition holds for valid inputs. Without ` out`, only execution safety and explicit assertions are checked.
 
-| Статус | Смысл |
+| Status | Meaning |
 |---|---|
-| `proved` | Все обязательства доказаны, допустимый вход существует |
-| `counterexample` | Найден вход, повторно воспроизведённый эталонной реализацией. Диагностика содержит `args` |
-| `vacuous` | Условие `in` ложно для всех допустимых значений параметров |
-| `unknown` | Недостаточно данных, неподдерживаемая операция или исчерпан лимит решателя. Указывается `reason` |
+| `proved` | All obligations are proved and a valid input exists |
+| `counterexample` | An input was found and reproduced by the reference implementation. The diagnostic includes ` args` |
+| `vacuous` | The ` in` condition is false for every permitted parameter value |
+| `unknown` | Insufficient information, an unsupported operation, or an exhausted solver limit. ` reason` explains why |
 
-Статусы возвращаются в stdout с `v` и `fn`, сопутствующие ошибки в stderr. Для кода выхода 0 все функции должны иметь статус `proved`. Проверки в исполняемом файле сохраняются независимо от статуса. Качество самого контракта оценивается отдельно. Например, `out >= result lo` допускает постоянный ответ `lo`.
+Statuses are returned on stdout with `v` and ` fn`; associated errors go to stderr. Exit code 0 requires every function to be ` proved`. Runtime checks remain in the executable regardless of status. Contract quality requires separate review. For example, ` out >= result lo` permits a function that always returns ` lo`.

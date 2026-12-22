@@ -1,20 +1,20 @@
-# Язык .p · проект спецификации 1.0
+# .p language · Draft specification 1.0
 
-**Статус** — проект для реализации. Расширение `.p` унаследовано от эксперимента. Постоянное имя языка пока открыто. Правила ниже относятся к целевой версии. Фактические возможности [прототипа](../experiment/README.md) перечислены отдельно в разделе 14.
+**Status** This is the target specification. The `.p` extension comes from the original experiment. The language has no permanent name yet. Section 14 lists the capabilities of the [prototype](../experiment/README.md).
 
-[Грамматика](../spec/language.lark) · [Интерфейс и ошибки](protocol.md) · [Примеры](../examples) · [План компилятора](compiler.md)
+[Grammar](../spec/language.lark) · [Interface and diagnostics](protocol.md) · [Examples](../examples) · [Compiler plan](compiler.md)
 
-[Компилятор 0.3](release-0.3.md) поддерживает все типы раздела 5, операции разделов 6–8, модули, рекурсию, контракты, тесты и проверяемые подстановки.
+The [0.3 compiler](release-0.3.md) supports all types in section 5, the operations in sections 6–8, modules, recursion, contracts, tests, and checked substitutions.
 
-## 1. Цель и границы
+## 1. Purpose and scope
 
-Язык предназначен для генерации, проверки и локального исправления программ языковыми моделями. Программа компилируется заранее в исполняемый файл. Внутренние функции чистые, значения неизменяемые, вход и выход передаются явно. Порядок вычисления, границы чисел, выбор ошибки и смысл контрактов одинаковы для всех реализаций.
+The language is designed for program generation, validation, and local repair by language models. Programs are compiled ahead of time into executables. Internal functions are pure, values are immutable, and input and output are explicit. Evaluation order, numeric bounds, error selection, and contract semantics are consistent across implementations.
 
-В этом документе «должен» обозначает требование совместимости. Грамматика определяет форму дерева. Этот текст задаёт лексические ограничения, статические правила и исполнение. [Протокол](protocol.md) задаёт обмен с инструментами. При обнаружении противоречия требуется исправить проект до выпуска соответствующей версии.
+In this document, “must” denotes a compatibility requirement. The grammar defines tree structure. This specification defines lexical constraints, static rules, and execution semantics. The [protocol](protocol.md) defines communication with tools. Any contradiction must be resolved before the corresponding release.
 
-Единообразие означает одну форму записи каждого узла и одну каноническую печать дерева. Например, у сложения есть только префиксная форма. Алгебраически равные программы могут иметь разные деревья. Порядок слагаемых сохраняется, поскольку первым может отказать любой из операндов.
+Each node has one syntactic form and each tree has one canonical representation. Addition, for example, has only a prefix form. Algebraically equivalent programs can have different trees. Operand order is preserved because either operand may fail first.
 
-### Пример целиком
+### Complete example
 
 ```p
 fn int clamp int x lo hi
@@ -27,40 +27,40 @@ test 15 0 9 9
 test 4 3 3 3
 ```
 
-Тип результата идёт перед именем. У `x`, `lo` и `hi` один явно указанный тип. `min hi max lo x` читается как минимум из `hi` и максимума из `lo` и `x`. Постусловие независимо описывает три случая. Например, `return lo` нарушит его на входе `5 0 9`.
+The result type precedes the function name. `x`, `lo`, and `hi` share one explicit type. `min hi max lo x` means the minimum of `hi` and the maximum of `lo` and `x`. The postcondition independently describes the three cases. For example, `return lo` would violate it on input `5 0 9`.
 
-### Почему выбрана такая запись
+### Syntax choices
 
-Приоритет при выборе слов — стоимость в токенах в составе программ. Сокращения длиной в одну или две буквы предпочтительны при измеримой экономии и сохранении точности генерации. В [эксперименте на 12 функциях](../experiment/README.md) сокращение слов не изменило сумму. Поэтому привычные `return`, `int` и `test` сохранены. Альтернативных коротких псевдонимов нет.
+Keywords are selected primarily by their token cost in programs. One- or two-letter abbreviations are preferred when they produce measurable savings without reducing generation accuracy. In the [12-function experiment](../experiment/README.md), abbreviating words did not change the total. Familiar names such as `return`, `int`, and `test` are therefore retained without short aliases.
 
-| Фрагмент | o200k_base | cl100k_base | p50k_base | Qwen2.5-Coder |
+| Fragment | o200k_base | cl100k_base | p50k_base | Qwen2.5-Coder |
 |---|---:|---:|---:|---:|
 | `fn int clamp int x lo hi` | 7 | 7 | 7 | 7 |
-| Вариант с повтором типа `fn int clamp int x int lo int hi` | 9 | 9 | 9 | 9 |
+| Repeated types: `fn int clamp int x int lo int hi` | 9 | 9 | 9 | 9 |
 | `(price x y)` | 4 | 4 | 5 | 4 |
-| Гипотетическая запись `call price x y` | 4 | 4 | 4 | 4 |
+| Hypothetical syntax: `call price x y` | 4 | 4 | 4 | 4 |
 
-Каждый фрагмент измерен отдельно без LF с теми же словарями, что в эксперименте. Скобки у вызовов позволяют локально определить число аргументов даже при неизвестной сигнатуре. Для встроенных операций число аргументов уже известно. Префикс выбран потому, что оператор заранее задаёт ограничения для следующих аргументов. В постфиксной записи операнды появляются раньше оператора. Влияние этого выбора на точность генерации ещё предстоит измерить.
+Each fragment was measured separately without LF using the experiment's vocabularies. Call parentheses make the argument count locally identifiable even when the signature is unknown. Built-in operations have a known arity. Prefix notation is used because the operator constrains the following arguments in advance. In postfix notation, operands precede the operator. The effect on generation accuracy remains to be measured.
 
-## 2. Исходный текст
+## 2. Source text
 
-- Файл имеет кодировку UTF-8 без BOM. CRLF заменяется на LF до разбора. Одиночный CR, нулевой байт и некорректный UTF-8 запрещены, в том числе в комментариях.
-- Разделители — пробел ASCII, табуляция и LF. Вне строки `#` начинает комментарий до LF или конца файла. Комментарий действует как разделитель. Перевод строки завершает только комментарий. Глубина отступа ничего не меняет.
-- Лексемы разделяются хотя бы одним разделителем, кроме границ рядом с `(`, `)`, `[`, `]`. Поэтому `+ x 1` допустимо, `+x 1` и `x+1` дают `E_LEX`. Последовательность `-2` — одно число, `- 2 1` — вычитание. Точка внутри квалифицированного имени входит в лексему.
-- Имена значений, полей, функций и модулей соответствуют `[a-z][a-z0-9_]*`. Имена записей соответствуют `[A-Z][a-zA-Z0-9]*`. Регистр значим. Все буквенные терминалы в кавычках из грамматики зарезервированы, включая `result`. Это распространяется на обе части квалифицированного имени.
-- Число состоит из `0` либо необязательного минуса и последовательности десятичных цифр с первой цифрой от 1 до 9. Формы `+1`, `01`, `-0` и разделители разрядов запрещены. Лексически корректное число вне `int` даёт `E_RANGE`.
-- Строка ограничена двойными кавычками. Разрешены прямые скалярные значения Unicode кроме U+0000…U+001F, кавычки и обратной косой черты. Есть ровно пять экранирований — `\"`, `\\`, `\n`, `\r`, `\t`. Нормализации Unicode нет.
-- `?` занимает ровно одно выражение при редактировании. В завершённом исходнике он вызывает `E_HOLE`. В позициях типа, имени или числового параметра типа он синтаксически недопустим.
+- Files use UTF-8 without a BOM. CRLF is normalized to LF before parsing. Lone CR, NUL, and invalid UTF-8 are forbidden, including in comments.
+- Separators are ASCII space, tab, and LF. Outside a string, `#` starts a comment ending at LF or EOF. A comment acts as a separator. Line breaks otherwise have no special meaning. Indentation is insignificant.
+- Tokens require at least one separator except adjacent to `(`, `)`, `[`, and `]`. Thus `+ x 1` is valid, while `+x 1` and `x+1` produce `E_LEX`. `-2` is one integer literal; `- 2 1` is subtraction. A dot within a qualified name belongs to the token.
+- Value, field, function, and module names match `[a-z][a-z0-9_]*`. Record names match `[A-Z][a-zA-Z0-9]*`. Names are case-sensitive. All quoted alphabetic terminals in the grammar are reserved, including `result`, in both parts of a qualified name.
+- An integer is `0` or an optional minus sign followed by decimal digits beginning with 1–9. `+1`, `01`, `-0`, and digit separators are forbidden. A lexically valid integer outside the `int` range produces `E_RANGE`.
+- Strings use double quotes. Literal Unicode scalar values are allowed except U+0000–U+001F, double quote, and backslash. Exactly five escapes are supported: escaped double quote, escaped backslash, newline, carriage return, and tab. Unicode normalization is not performed.
+- `?` occupies one expression during editing. It produces `E_HOLE` in a complete source file. It is syntactically invalid in a type, name, or numeric type parameter.
 
-Код `E_LEX` относится к недопустимым лексемам и их границам. Неверный порядок корректных лексем даёт `E_SYNTAX`. Слишком глубокое дерево даёт `E_DEPTH`. От корня отдельного типа или выражения разрешено не более 64 рёбер до любого дочернего узла того же дерева. Аргументы вызова и ветви входят в дерево выражения. Встроенная аннотация начинает отдельное дерево типа.
+`E_LEX` reports invalid tokens or token boundaries. An invalid sequence of valid tokens produces `E_SYNTAX`. Excessive tree depth produces `E_DEPTH`. A type or expression tree may have at most 64 edges from its root to any descendant. Call arguments and branches belong to the expression tree. An inline annotation starts a separate type tree.
 
-## 3. Модули и объявления
+## 3. Modules and declarations
 
-Один файл `name.p` задаёт один модуль `name`. Корень поиска — каталог переданного компилятору файла. `use prices` подключает соседний `prices.p`. Имена модулей совпадают с именами файлов с учётом регистра. В 1.0 нет путей в импортах, сети, поиска в окружении и неявной загрузки зависимостей.
+One file `name.p` defines one module `name`. The search root is the directory of the file passed to the compiler. `use prices` imports the adjacent `prices.p`. Module names match filenames case-sensitively. Version 1.0 has no import paths, network lookup, environment search, or implicit dependency loading.
 
-Сначала идут ноль или более `use`, затем хотя бы одна запись или функция в любом порядке. Повторный импорт даёт `E_DUP`, отсутствующий модуль — `E_MODULE`, цикл импорта, включая импорт себя, — `E_IMPORT_CYCLE`. Все функции и записи видимы импортёру. Локальные объявления используются без префикса, чужие только через `module.name` или `module.Type`. Транзитивные импорты не открывают имён.
+Zero or more `use` declarations come first, followed by at least one record or function declaration in any order. A duplicate import produces `E_DUP`, a missing module `E_MODULE`, and an import cycle, including self-import, `E_IMPORT_CYCLE`. All functions and records are visible to direct importers. Local declarations are unqualified. Imported declarations use `module.name` or `module.Type`. Transitive imports do not introduce names.
 
-Компилятор собирает сигнатуры всех функций и схемы записей до проверки тел. Допустимы ссылки вперёд и взаимная рекурсия функций. Перегрузки функций, неявные импорты, глобальные переменные и выполняемые при загрузке выражения отсутствуют. Точка входа задаётся при сборке.
+The compiler collects all function signatures and record schemas before checking bodies. Forward references and mutual recursion are allowed. There are no function overloads, implicit imports, global variables, or expressions evaluated at module load time. The entry point is selected at build time.
 
 ```p
 use prices
@@ -73,26 +73,26 @@ out >= result 0
 test [vec prices.Item (prices.Item 9 3) (prices.Item 5 1)] 32
 ```
 
-Файл [prices.p](../examples/v1/prices.p) объявляет тип `Item` и функцию `cost`. В [order.p](../examples/v1/order.p) приведено полное приложение.
+[prices.p](../examples/v1/prices.p) declares `Item` and `cost`. [order.p](../examples/v1/order.p) contains the complete application.
 
-## 4. Функции, области видимости и вызовы
+## 4. Functions, scope, and calls
 
-Краткая схема ниже использует звёздочку для повторения и квадратные скобки для необязательной части. Точная машинная грамматика содержится в [language.lark](../spec/language.lark).
+The outline uses an asterisk for repetition and square brackets for optional parts. The exact machine-readable grammar is in [language.lark](../spec/language.lark).
 
 ```text
-fn ТипРезультата имя Группа*
-[in Условие]
-( let Тип имя Выражение | assert Условие )*
-return Выражение
-[out Условие]
-Тест*
+fn ResultType name Group*
+[in Condition]
+( let Type name Expression | assert Condition )*
+return Expression
+[out Condition]
+Test*
 ```
 
-1. **Группа** содержит тип и одно или несколько имён. Следующий тип начинает следующую группу. Соседние равные типы объединяются обязательно, иначе `E_REPEAT_TYPE`. У `fn int f int a b bool ready int c` четыре аргумента, их порядок фиксирован. У функции без параметров после имени сразу идёт раздел тела.
-2. **Имена** параметров, локальных значений и активных переменных ветвей не могут повторяться или затеняться. Две непересекающиеся ветви могут использовать одно имя. Пространства функций, записей, полей и значений различны. Повторное объявление в одном пространстве даёт `E_DUP`.
-3. **Видимость** начинается после инициализатора. `let` не видит собственного имени. Следующие строки видят параметры и предыдущие `let`. Неизвестная ссылка даёт `E_UNKNOWN`. Область видимости не зависит от строк.
-4. **Вызов** записывается `(имя аргументы…)`. Для нуля аргументов обязательны обе скобки, например `(zero)`. Число аргументов определяется после разбора по сигнатуре. Несовпадение даёт `E_ARITY`. Аргументы позиционные, каждый должен иметь в точности объявленный тип. Ссылка на функцию как значение недопустима.
-5. **Встроенные операции** начинаются с зарезервированного слова или знака. Их арность известна заранее. Скобки для группировки, инфиксные операторы, неявные вызовы, присваивания и ранний выход отсутствуют. Каждая функция содержит ровно один `return`.
+1. A **group** contains a type followed by one or more names. The next type begins the next group. Adjacent groups of the same type must be combined or `E_REPEAT_TYPE` is reported. `fn int f int a b bool ready int c` has four parameters in a fixed order. A parameterless function proceeds directly to its body.
+2. **Names** of parameters, local values, and active pattern bindings may not repeat or shadow each other. Disjoint branches may reuse a name. Functions, records, fields, and values occupy separate namespaces. A duplicate declaration in one namespace produces `E_DUP`.
+3. **Scope** begins after the initializer. A `let` cannot refer to its own name. Later expressions can use parameters and earlier bindings. An unknown reference produces `E_UNKNOWN`. Scope is independent of line breaks.
+4. A **call** has the form `(name arguments…)`. Both parentheses are required for zero arguments, as in `(zero)`. The signature determines arity after parsing. A mismatch produces `E_ARITY`. Arguments are positional and must have exactly the declared types. Functions cannot be used as values.
+5. **Built-in operations** start with a reserved word or symbol and have known arity. Grouping parentheses, infix operators, implicit calls, assignment, and early return are absent. Each function has exactly one `return`.
 
 ```p
 fn int zero
@@ -111,57 +111,57 @@ test 9 0 0
 test 9 3 3
 ```
 
-Вычисление `let int q (ratio x y)` до `if` изменило бы поведение при `y = 0`. Все `let` строгие, даже если их значение далее не используется.
+Evaluating `let int q (ratio x y)` before the `if` would change behavior when `y = 0`. All `let` initializers are evaluated eagerly, even if the binding is unused.
 
-## 5. Система типов
+## 5. Type system
 
-Каждый параметр, результат, локальное имя, поле и переменная ветви получают явную аннотацию. Тип литерала задан его формой, тип ссылки — объявлением, тип операции — её сигнатурой. Повторять тип при чтении переменной не нужно. Все узлы полностью типизированы до генерации кода. Нет `null`, неявных преобразований, динамической диспетчеризации или типа «любой».
+Every parameter, result, local binding, field, and pattern binding has an explicit type annotation. A literal's type follows from its form, a reference's type from its declaration, and an operation's type from its signature. References do not repeat annotations. All nodes are fully typed before code generation. There is no `null`, implicit conversion, dynamic dispatch, or “any” type.
 
-В таблицах `A`, `B`, `E`, `T` обозначают произвольные конкретные типы. `N`, `L` и `H` обозначают числовые литералы. Это метапеременные спецификации.
+In the tables, `A`, `B`, `E`, and `T` denote arbitrary concrete types. `N`, `L`, and `H` denote numeric literals. These are specification metavariables.
 
-| Тип | Значения и статические ограничения |
+| Type | Values and static constraints |
 |---|---|
-| `int` | Целое от −2 147 483 648 до 2 147 483 647 |
-| `bool` | Только `true` и `false` |
-| `str` | Последовательность скалярных значений Unicode из алфавита строковых литералов после декодирования |
-| `range L H` | Целое в замкнутом интервале, `L <= H` |
-| `pair A B` | Упорядоченная пара |
-| `opt T` | Отсутствие значения или одно значение `T` |
-| `res T E` | Успех со значением `T` либо ожидаемая ошибка со значением `E` |
-| `array N T` | Ровно `N` элементов `T`, `N >= 0` |
-| `vec T` | Последовательность `T` переменной длины |
-| `Point`, `geo.Point` | Запись, определённая модулем |
+| `int` | Signed integer from −2,147,483,648 to 2,147,483,647 |
+| `bool` | `true` or `false` |
+| `str` | Sequence of Unicode scalar values from the decoded string literal alphabet |
+| `range L H` | Integer in the inclusive interval, with `L <= H` |
+| `pair A B` | Ordered pair |
+| `opt T` | No value or one value of type `T` |
+| `res T E` | Success containing `T` or expected error containing `E` |
+| `array N T` | Exactly `N` elements of type `T`, with `N >= 0` |
+| `vec T` | Variable-length sequence of `T` |
+| `Point`, `geo.Point` | Record defined by a module |
 
-Равенство составных типов требует одинакового конструктора, числовых параметров и попарно равных типов аргументов. Записи сравниваются по модулю и имени типа. `range 0 9`, `range 0 10` и `int` различны. Неверные числовые границы типа дают `E_RANGE`. Несовместимое использование даёт `E_TYPE`. Любая строка или последовательность содержит максимум 2 147 483 647 элементов. Создание более длинного результата даёт `E_SIZE`.
+Composite types are equal when their constructors, numeric parameters, and corresponding argument types match. Records are identified by module and type name. `range 0 9`, `range 0 10`, and `int` are distinct. Invalid numeric type bounds produce `E_RANGE`; incompatible use produces `E_TYPE`. Strings and sequences may contain at most 2,147,483,647 elements. A larger result produces `E_SIZE`.
 
-### Выведение типа выражения
+### Expression type inference
 
-- Для `+ a b` компилятор проверяет оба операнда как `int` и получает `int`.
-- Для `if c a b` он требует `bool` у `c` и равенство типов `a` и `b`. Проверяются даже заведомо недостижимые ветви.
-- Объявления функций и типы полей подставляются из таблицы имён. Для операций из таблиц ниже все вхождения одной метапеременной должны согласоваться.
-- Для полностью записанного выражения тип определяется снизу вверх. Редактор дополнительно передаёт ожидания сверху вниз. Неопределённость от `?` разрешена только в редакторе.
+- For `+ a b`, both operands must be `int` and the result is `int`.
+- For `if c a b`, `c` must be `bool` and the branches must have equal types. Even statically unreachable branches are checked.
+- Function declarations and field types are resolved from the symbol table. Every occurrence of a metavariable in an operation signature must agree.
+- Complete expressions are typed bottom up. The editor also propagates expected types top down. Uncertainty introduced by `?` is permitted only in the editor.
 
-## 6. Операции над скалярами и ветвление
+## 6. Scalar operations and branching
 
-| Форма | Тип результата | Правило |
+| Form | Result | Rule |
 |---|---|---|
-| `+ x y`, `- x y`, `* x y` | `int` | Оба аргумента `int`, каждый результат проверяется на переполнение |
-| `div x y` | `int` | Целочисленное деление двух `int` с усечением к нулю |
-| `mod x y` | `int` | Остаток двух `int`, знак ненулевого остатка совпадает со знаком `x` |
-| `min x y`, `max x y` | `int` | Меньшее или большее из двух `int` |
-| `< x y`, `<= x y`, `> x y`, `>= x y` | `bool` | Знаковое сравнение двух `int` |
-| `== x y`, `!= x y` | `bool` | Структурное равенство или неравенство значений одного типа |
-| `not b`, `and a b`, `or a b` | `bool` | Аргументы `bool`, у последних двух операций короткое замыкание |
-| `if c x y` | `T` | При истинном `c` вычисляется только `x`, иначе только `y` |
-| `bound L H N` | `range L H` | Проверка литерала `N` на этапе компиляции. Выход за границы даёт `E_RANGE` |
-| `fit L H x` | `opt range L H` | Преобразование `int`. При промахе возвращает отсутствие |
-| `wide x` | `int` | Явное расширение любого диапазона |
+| `+ x y`, `- x y`, `* x y` | `int` | Both operands are `int`; each result is checked for overflow |
+| `div x y` | `int` | Integer division truncated toward zero |
+| `mod x y` | `int` | Remainder; a nonzero remainder has the sign of `x` |
+| `min x y`, `max x y` | `int` | Smaller or larger of two integers |
+| `< x y`, `<= x y`, `> x y`, `>= x y` | `bool` | Signed integer comparison |
+| `== x y`, `!= x y` | `bool` | Structural equality or inequality of values of the same type |
+| `not b`, `and a b`, `or a b` | `bool` | Boolean operands; `and` and `or` short-circuit |
+| `if c x y` | `T` | Evaluate only `x` when `c` is true, otherwise only `y` |
+| `bound L H N` | `range L H` | Check literal `N` at compile time; an out-of-range value produces `E_RANGE` |
+| `fit L H x` | `opt range L H` | Convert an `int`; return no value if it is outside the bounds |
+| `wide x` | `int` | Explicitly widen any range value |
 
-Арифметика определяется над математическими целыми с проверкой каждого узла. Выход результата из `int` даёт `E_OVERFLOW`. Нулевой делитель у `div` или `mod` даёт `E_DIV_ZERO`. Для `div -2147483648 -1` результат слишком велик. Для `mod -2147483648 -1` определён результат `0`. Промежуточное частное в определении остатка математическое. Например, `div -7 3` даёт `-2`, `mod -7 3` даёт `-1`.
+Arithmetic is defined over mathematical integers with a bounds check at each node. A result outside `int` produces `E_OVERFLOW`. A zero divisor in `div` or `mod` produces `E_DIV_ZERO`. `div -2147483648 -1` overflows. `mod -2147483648 -1` is defined as `0`, since the intermediate quotient is mathematical. For example, `div -7 3` yields `-2` and `mod -7 3` yields `-1`.
 
-При сравнении значений составных типов должны совпадать теги вариантов, длины и все соответствующие компоненты. Порядок элементов и кодовых точек значим. Адреса и способ хранения ненаблюдаемы. При `and false b` и `or true b` правый аргумент не вычисляется.
+Composite comparisons require matching variant tags, lengths, and corresponding components. Element and code-point order matter. Addresses and storage representation are unobservable. In `and false b` and `or true b`, the right operand is not evaluated.
 
-## 7. Записи, пары и ожидаемые ошибки
+## 7. Records, pairs, and expected errors
 
 ```p
 type Point int x y
@@ -171,18 +171,18 @@ return field x point
 test (Point 2 5) 2
 ```
 
-`type` объявляет запись минимум с одним полем. Правила группировки такие же, как у параметров. Повтор имени поля даёт `E_DUP`. Запрещены циклы зависимостей между типами записей, в том числе через контейнеры, с кодом `E_TYPE_CYCLE`. Конструктор `(Point 2 5)` требует значения всех полей в порядке объявления. `field имя запись` возвращает указанное поле, неизвестное поле даёт `E_FIELD`.
+`type` declares a record with at least one field. Grouping follows the parameter rules. Duplicate field names produce `E_DUP`. Cycles among record definitions, including through containers, produce `E_TYPE_CYCLE`. The constructor `(Point 2 5)` takes all fields in declaration order. `field name record` returns the named field; an unknown field produces `E_FIELD`.
 
-| Форма | Тип и значение |
+| Form | Type and value |
 |---|---|
-| `pair a b` | `pair A B` из значений `a` типа `A` и `b` типа `B` |
-| `first p`, `second p` | Первый или второй компонент пары |
-| `some x` | `opt T` со значением `x` типа `T` |
-| `none T` | `opt T` без значения |
-| `ok T E x` | `res T E`, `x` имеет тип `T` |
-| `err T E y` | `res T E`, `y` имеет тип `E` |
+| `pair a b` | `pair A B` from `a: A` and `b: B` |
+| `first p`, `second p` | First or second component |
+| `some x` | `opt T` containing `x: T` |
+| `none T` | Empty `opt T` |
+| `ok T E x` | `res T E` with `x: T` |
+| `err T E y` | `res T E` with `y: E` |
 
-Разбор вариантов исчерпывающий. `match` вычисляет анализируемое выражение ровно один раз и исполняет одну ветвь. Аннотация связанного имени совпадает с типом содержимого. Имя доступно только внутри соответствующей ветви. Обе ветви имеют одинаковый тип результата.
+Pattern matching is exhaustive. `match` evaluates its subject once and executes one branch. A bound name's annotation must match the payload type. The name is visible only in its branch. Both branches have the same result type.
 
 ```p
 fn int pick vec int xs int i fallback
@@ -196,33 +196,33 @@ test ok int str 5 5
 test err int str "empty" 0
 ```
 
-`err` — обычное значение. Нарушение контракта, переполнение или другая ошибка исполнения прерывает весь вызов. Перехвата таких ошибок в 1.0 нет. Для ожидаемого деления на ноль можно явно вернуть `err` перед делением, как в [types.p](../examples/v1/types.p).
+`err` is an ordinary value. Contract violations, overflow, and other runtime errors abort the entire call. Version 1.0 does not catch such errors. For an expected division by zero, explicitly return `err` before dividing, as in [types.p](../examples/v1/types.p).
 
-## 8. Строки и последовательности
+## 8. Strings and sequences
 
-`[vec int]` — пустой вектор. `[array 2 str "ab" "я"]` — массив двух строк. В литерале `[vec T …]` либо `[array N T …]` все элементы имеют один объявленный тип. Несовпадение числа элементов в массиве даёт статическую ошибку `E_LENGTH`. Каждое выражение элемента вычисляется один раз слева направо.
+`[vec int]` is an empty vector. `[array 2 str "ab" "я"]` is an array of two strings. All elements of `[vec T …]` or `[array N T …]` have the declared type. An array length mismatch produces static error `E_LENGTH`. Each element expression is evaluated once, left to right.
 
-В этой таблице `S T` означает `vec T` или `array N T`. Одна и та же буква `S` на выходе сохраняет вид контейнера и длину массива. `f` — имя функции, в том числе квалифицированное. Компилятор проверяет её полную сигнатуру. Анонимные функции и захваты переменных отсутствуют.
+In the table, `S T` means `vec T` or `array N T`. The same `S` in the result preserves the container kind and array length. `f` is a function name, possibly qualified, whose full signature is checked. There are no anonymous functions or variable captures.
 
-| Выражение | Вход | Результат и правило |
+| Expression | Input | Result and rule |
 |---|---|---|
-| `len xs` | `S T` или `str` | `int`, число элементов или скалярных значений Unicode |
-| `at xs i` | `S T`, `int` | `opt T`, индексы с нуля, при `i < 0` или `i >= len xs` возвращает `none T` |
-| `at text i` | `str`, `int` | `opt str`, при попадании строка из одного скалярного значения |
-| `push xs x` | `vec T`, `T` | `vec T` с добавлением в конец |
-| `concat a b` | Два `vec T` или две строки | Значение того же типа, сначала `a`, затем `b` |
-| `to_vec xs` | `array N T` | `vec T` с теми же элементами |
-| `fix N xs` | `N >= 0`, `vec T` | `opt array N T`, успех только при точном совпадении длины |
-| `zip xs ys` | Последовательности элементов `A` и `B` любых двух видов | `vec pair A B` до конца более короткой |
-| `sum xs` | `S int` | `int`, последовательное проверяемое сложение слева от нуля |
-| `sort xs` | `S int` | `S int` по неубыванию |
-| `map f xs` | `f(T) → B`, `S T` | `S B`, вызов для каждого элемента |
-| `filter f xs` | `f(T) → bool`, `S T` | `vec T`, только прошедшие проверку в исходном порядке |
-| `find f xs` | `f(T) → bool`, `S T` | `opt T`, остановка на первом совпадении |
-| `fold f init xs` | `f(A,T) → A`, `A`, `S T` | `A`, левосторонняя свёртка, на пустом входе `init` |
-| `repeat f n init` | `f(A) → A`, `int`, `A` | `A` после `n` применений, при нуле `init`, при отрицательном `n` ошибка `E_COUNT` |
+| `len xs` | `S T` or `str` | `int`, number of elements or Unicode scalar values |
+| `at xs i` | `S T`, `int` | `opt T`, zero-based index; return `none T` if `i < 0` or `i >= len xs` |
+| `at text i` | `str`, `int` | `opt str`, containing one scalar value on success |
+| `push xs x` | `vec T`, `T` | `vec T` with the element appended |
+| `concat a b` | Two `vec T` values or two strings | Same type, with `a` followed by `b` |
+| `to_vec xs` | `array N T` | `vec T` with the same elements |
+| `fix N xs` | `N >= 0`, `vec T` | `opt array N T`, successful only on an exact length match |
+| `zip xs ys` | Sequences of `A` and `B` of either kind | `vec pair A B`, stopping at the shorter sequence |
+| `sum xs` | `S int` | `int`, checked left-to-right addition starting at zero |
+| `sort xs` | `S int` | `S int` in nondecreasing order |
+| `map f xs` | `f(T) → B`, `S T` | `S B`, call `f` for each element |
+| `filter f xs` | `f(T) → bool`, `S T` | `vec T`, retaining matching elements in order |
+| `find f xs` | `f(T) → bool`, `S T` | `opt T`, stop at the first match |
+| `fold f init xs` | `f(A,T) → A`, `A`, `S T` | `A`, left fold; return `init` for an empty sequence |
+| `repeat f n init` | `f(A) → A`, `int`, `A` | `A` after `n` applications; return `init` for zero and report `E_COUNT` for negative `n` |
 
-Все аргументы обычных операций вычисляются до проверки условий самой операции. В частности, `repeat` вычисляет `n`, затем `init` и только потом проверяет знак `n`. Обход коллекций последовательный по возрастанию индексов. У каждого вызова `f` действуют собственные контракты. При первой ошибке дальнейшие вызовы прекращаются.
+Ordinary operations evaluate all arguments before checking their own conditions. In particular, `repeat` evaluates `n` and then `init` before checking the sign of `n`. Collection traversal is sequential in increasing index order. Each call to `f` enforces its own contracts. The first failure stops further calls.
 
 ```p
 fn bool positive int x
@@ -237,33 +237,33 @@ test [vec int -4 1 3 0] 4
 test [vec int] 0
 ```
 
-`len "я🙂"` даёт 2. Буква `e` со следующим отдельным комбинируемым ударением имеет длину 2, а единая кодовая точка `é` имеет длину 1. Нумерация не зависит от числа байтов в UTF-8.
+`len "я🙂"` yields 2. An `e` followed by a separate combining accent has length 2, while the single code point `é` has length 1. Indexing is independent of UTF-8 byte length.
 
-## 9. Контракты и порядок исполнения
+## 9. Contracts and evaluation order
 
-При вызове сначала вычисляются аргументы слева направо. После этого выполняются следующие шаги.
+Call arguments are evaluated left to right. The following steps then run in order.
 
-| Шаг | Что доступно | Что происходит |
+| Step | Available values | Action |
 |---|---|---|
-| Вход | Аргументы | Проверяется глубина, создаётся кадр вызова |
-| `in` | Только параметры | Ложь даёт `E_IN` |
-| `let` | Параметры и уже связанные локальные имена | Строгое вычисление и связывание |
-| `assert` | Та же область, что у `let` в этой позиции | Ложь даёт `E_ASSERT` |
-| `return` | Все предыдущие локальные имена и параметры | Выражение вычисляется один раз |
-| `out` | Только параметры и `result` | Ложь даёт `E_OUT` |
-| Выход | Проверенный результат | Передача вызывающему и снятие кадра |
+| Entry | Arguments | Check depth and create a call frame |
+| `in` | Parameters only | False produces `E_IN` |
+| `let` | Parameters and existing local bindings | Evaluate eagerly and bind the result |
+| `assert` | Same scope as a `let` at this position | False produces `E_ASSERT` |
+| `return` | Parameters and all preceding local bindings | Evaluate the expression once |
+| `out` | Parameters and `result` only | False produces `E_OUT` |
+| Exit | Validated result | Return to the caller and release the frame |
 
-`let` и `assert` чередуются в порядке текста. Отсутствие `in` или `out` означает отсутствие проверки. В каждом из этих разделов допустимо одно выражение типа `bool`. Для нескольких условий используется `and`. Для внутренних инвариантов используются отдельные `assert`. Вне `out` ссылка на `result` даёт `E_SCOPE`. Ссылка из `out` на локальный `let` также даёт `E_SCOPE`. Контракт можно передать модели вместе с заголовком без раскрытия тела.
+`let` and `assert` may alternate in source order. An absent `in` or `out` means no check. Each accepts one `bool` expression. Use `and` for multiple conditions and separate `assert` statements for internal invariants. Referencing `result` outside `out` produces `E_SCOPE`. Referencing a local `let` from `out` also produces `E_SCOPE`. A contract can be shared with a model alongside the header without exposing the body.
 
-Неверное вычисление самого условия сохраняет исходную ошибку. Например, `in > div x y 0` при нулевом `y` даёт `E_DIV_ZERO`. Для осмысленного отказа по условию надо записать `in and != y 0 > div x y 0`.
+An error while evaluating a condition retains its original code. For example, `in > div x y 0` produces `E_DIV_ZERO` when `y` is zero. To reject that input through the precondition, write `in and != y 0 > div x y 0`.
 
-Модель исполнения однопоточная. Первая достигнутая ошибка прекращает вычисление, включая все внешние проверки. Пример `+ div 1 0 * 2147483647 2` даёт `E_DIV_ZERO`. Оптимизатор обязан сохранять код и место первой ошибки, порядок строгих вычислений и ленивость ветвей. Статически корректная, но аварийная операция внутри пропущенной ветви не делает сборку ошибочной.
+Execution is single-threaded. The first error terminates evaluation, including enclosing checks. `+ div 1 0 * 2147483647 2` produces `E_DIV_ZERO`. Optimizers must preserve the code and location of the first error, eager evaluation order, and lazy branches. A well-typed operation that would fail in an unselected branch does not make the build fail.
 
-Разрешено 1024 одновременно активных вызова пользовательских функций. Точка входа имеет глубину 1. Вызов, который создал бы кадр 1025, даёт `E_CALL_DEPTH` в месте вызова. То же правило действует в контрактах и операциях обхода коллекций. Встроенные операции не создают собственный кадр. Преобразование хвостовой рекурсии обязано сохранять логическую глубину и порядок постусловий.
+At most 1024 user-function calls may be active. The entry point has depth 1. A call that would create frame 1025 produces `E_CALL_DEPTH` at the call site. The same rule applies in contracts and collection operations. Built-ins do not create their own frames. Tail-call optimization must preserve logical depth and postcondition order.
 
-## 10. Тесты как часть модуля
+## 10. Tests in modules
 
-`test` относится к непосредственно предшествующей функции. Для `k` параметров положительный тест содержит ровно `k` констант аргументов и константу результата. Отрицательный тест содержит `k` констант и `fails КОД`. Например, для функции без параметров `test 42` означает единственный ожидаемый результат.
+`test` applies to the immediately preceding function. For `k` parameters, a successful test contains exactly `k` argument constants and one result constant. An error test contains `k` constants and `fails CODE`. For a parameterless function, `test 42` specifies the expected result.
 
 ```p
 fn int checked int x y
@@ -277,45 +277,45 @@ test -1 1 fails E_ASSERT
 test 6 -2 fails E_OUT
 ```
 
-Константа теста — литерал числа, логического значения или строки, `bound` или дерево конструкторов записи, массива, вектора, `pair`, `some`, `none`, `ok`, `err`, состоящее только из таких констант. Ссылка, вызов функции, произвольная операция и `?` запрещены. Сначала проверяется число аргументов (`E_ARITY`), затем допустимость констант (`E_LITERAL`), затем их типы. Для `fails` разрешены только коды группы исполнения в [протоколе](protocol.md).
+A test constant is an integer, Boolean, or string literal, `bound`, or a tree of record, array, vector, `pair`, `some`, `none`, `ok`, and `err` constructors containing only constants. References, function calls, arbitrary operations, and `?` are forbidden. Arity is checked first (`E_ARITY`), then constant validity (`E_LITERAL`), then types. Only runtime codes listed in the [protocol](protocol.md) are allowed after `fails`.
 
-Компилятор проверяет тесты даже при обычной сборке. Команда `test` исполняет их отдельно, каждый с пустым стеком. Успех требует структурного равенства результата либо точного совпадения кода первой ошибки, в том числе из вложенной функции. Несовпадение даёт `E_TEST`. Встроенные тесты не заменяют внешние, доступ к изменению которых у модели отсутствует.
+The compiler checks tests during normal builds. `test` runs each separately with an empty call stack. Success requires structural equality of the result or an exact match of the first error code, including errors from nested calls. A mismatch produces `E_TEST`. Built-in tests do not replace external tests that the model cannot modify.
 
-## 11. Чистота и детерминированность
+## 11. Purity and determinism
 
-Каждая функция наблюдает только аргументы и явно названные зависимости. Функции не читают окружение, часы, случайные числа, файлы или сеть. В языке нет разделяемого изменяемого состояния. Время, начальное состояние генератора или содержимое файла можно передать обычными значениями. Состояние после шага возвращается вызывающему, например в паре с результатом.
+Each function observes only its arguments and explicitly named dependencies. Functions do not read environment variables, clocks, random numbers, files, or networks. There is no shared mutable state. Time, initial random-generator state, or file contents can be passed as ordinary values. A step can return updated state paired with its result.
 
-Гарантия распространяется на значение или первую ошибку при одной версии семантики, одинаковых исходниках всех модулей, одинаковой точке входа и одинаковых типизированных аргументах. Для ошибки сохраняется позиция в исходнике. Предполагаются исправная среда и достаточные ресурсы. Отказ ОС, внешнее завершение по лимиту времени и исчерпание памяти — сбои среды. Их нельзя засчитать за успешный `fails`. Побитовая идентичность исполняемых файлов — отдельная задача сборки.
+The guarantee covers the value or first error for the same semantics version, source of every module, entry point, and typed arguments. Error locations are preserved. A working environment and sufficient resources are assumed. OS failures, external timeouts, and memory exhaustion are environmental failures and cannot count as successful `fails` tests. Bitwise reproducibility of executables is a separate build concern.
 
-В 1.0 нет вещественных чисел, внешних вызовов из чистого кода и параллельных операций с наблюдаемым порядком. Базовый ввод-вывод определяет [внешняя оболочка](protocol.md). Расширения для файлов и сети потребуют отдельного протокола с явными запросами и ответами.
+Version 1.0 has no floating-point numbers, external calls from pure code, or parallel operations with observable ordering. Basic I/O is defined by the [external wrapper](protocol.md). File and network extensions require a separate protocol with explicit requests and responses.
 
-## 12. Каноническая печать
+## 12. Canonical formatting
 
-`fmt` печатает одно объявление заголовка или раздел тела на строке, без отступов, с одним пробелом между лексемами, кроме позиций сразу после открывающей или перед закрывающей скобкой. Файл завершается одним LF. Импорты идут подряд в исходном порядке. Между блоком импортов и первым объявлением, а также между объявлениями — одна пустая строка.
+`fmt` prints one header declaration or body section per line, without indentation, with one space between tokens except immediately after an opening or before a closing delimiter. The file ends with one LF. Imports are consecutive in source order. One blank line separates imports from the first declaration and separates declarations from one another.
 
-Форматтер не переставляет аргументы, тесты и объявления. В каноническом представлении дерева комментарии опускаются. При форматировании файла он сохраняет комментарии с привязкой к следующей лексеме, а в конце файла — к EOF. Каждый выводится отдельной строкой перед этой лексемой и при необходимости разрывает строку. Пробелы в содержимом комментария сохраняются. Режим передачи кода модели может использовать канонический текст без комментариев с картой исходных позиций. Автоматического удаления комментариев из файла нет.
+The formatter does not reorder arguments, tests, or declarations. Canonical AST representation omits comments. When formatting a file, comments remain attached to the next token, or EOF for trailing comments. Each is printed on its own line before that token, splitting a line if necessary. Whitespace within comment text is preserved. Model-facing output may use canonical text without comments and include a source map. Formatting never automatically deletes comments from the file.
 
-## 13. Пропуски и локальная генерация
+## 13. Holes and local generation
 
-`?` заменяет целое выражение, включая подвыражение аргумента. Правильный префикс `return + x` остаётся незавершённым, а `return + x ?` синтаксически закончен. Для каждого пропуска редактор выдаёт диапазон, ограничения типа, доступные значения и сигнатуры. Проверка выполняется и после подстановки. Механизм не предполагает, что токен модели совпадает с лексемой языка.
+`?` replaces a complete expression, including an argument subexpression. The valid prefix `return + x` is incomplete, while `return + x ?` is syntactically complete. For each hole, the editor reports its range, type constraints, available values, and signatures. Validation also runs after substitution. A model token need not coincide with a language token.
 
 ```p
 fn int choose int x y
 return if ? x y
 ```
 
-Здесь нужен `bool`. Для `return == ? ?` в функции с результатом `bool` типы двух пропусков должны быть равны, но конкретный тип неизвестен. Подробный формат определён в [протоколе](protocol.md).
+The hole here requires `bool`. For `return == ? ?` in a function returning `bool`, the two holes must have the same type, but that type is unknown. The [protocol](protocol.md) defines the detailed format.
 
-## 14. Совместимость и границы версии
+## 14. Compatibility and version scope
 
-| Область | Прототип в `experiment/` | Цель 1.0 |
+| Area | Prototype in `experiment/` | Target 1.0 |
 |---|---|---|
-| Единица компиляции | Одна функция | Граф модулей, вызовы, рекурсия |
-| Данные | `int`, `bool` | Все типы из раздела 5, включая записи и коллекции |
-| Контракты | `in`, `out`, положительные `test` | Также `assert`, `fails`, ограниченная область `out` |
-| Числовые ошибки | Общий `E_ARITH` | Раздельные коды с позицией операции |
-| Внешний ввод | Аргументы процесса | Типизированный JSON через stdin |
-| Поддержка модели | Остановка на первом `?` | Все пропуски и проверка подстановки |
-| Лексика | Разделение по пробелам | Строки, скобки, комментарии, точные границы лексем |
+| Compilation unit | One function | Module graph, calls, recursion |
+| Data | `int`, `bool` | All section 5 types, including records and collections |
+| Contracts | `in`, `out`, successful `test` | Also `assert`, `fails`, and restricted `out` scope |
+| Numeric errors | Single `E_ARITH` | Separate codes with operation locations |
+| External input | Process arguments | Typed JSON via stdin |
+| Model support | Stop at the first `?` | All holes and substitution validation |
+| Lexing | Space-separated tokens | Strings, delimiters, comments, exact token boundaries |
 
-Старый пример [clamp.p](../experiment/clamp.p) остаётся допустимым исходником. Для миграции функций с локальными именами в `out` следует перенести внутренние проверки в `assert` и описать внешний результат через параметры. Имена, ставшие ключевыми словами, нужно переименовать. Выбор версии семантики задаётся инструментом сборки и фиксируется в метаданных артефакта.
+The old [clamp.p](../experiment/clamp.p) example remains valid. To migrate functions whose `out` refers to local bindings, move internal checks to `assert` and express the external result in terms of parameters. Rename identifiers that have become keywords. The build tool selects the semantics version and records it in artifact metadata.

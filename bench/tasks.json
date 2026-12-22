@@ -2,7 +2,7 @@
   {
     "id": "between",
     "task": "generate",
-    "prompt": "fn bool between int lo x hi. Вернуть true ровно при lo ≤ x ≤ hi. При lo > hi вернуть false.",
+    "prompt": "fn bool between int lo x hi. Return true if and only if lo ≤ x ≤ hi. Return false when lo > hi.",
     "checks": [
       [
         [
@@ -41,7 +41,7 @@
   {
     "id": "seconds",
     "task": "generate",
-    "prompt": "fn int seconds int m s. Требовать 0 ≤ m ≤ 1440 и 0 ≤ s < 60 через in. Вернуть число секунд.",
+    "prompt": "fn int seconds int m s. Use in to require 0 ≤ m ≤ 1440 and 0 ≤ s < 60. Return the number of seconds.",
     "checks": [
       [
         [
@@ -77,7 +77,7 @@
     "id": "guard",
     "task": "complete",
     "prompt": "fn int guard int n d return if ? 0 div n d",
-    "goal": "При нулевом знаменателе вернуть ноль. Иначе вернуть частное.",
+    "goal": "If the denominator is zero, return zero. Otherwise, return the quotient.",
     "checks": [
       [
         [
@@ -130,7 +130,7 @@
     "id": "sign",
     "task": "repair",
     "prompt": "fn int sign int x return if < x 0 -1 1",
-    "goal": "Вернуть знак числа, включая ноль.",
+    "goal": "Return the sign of the number, including zero.",
     "checks": [
       [
         [
@@ -156,7 +156,7 @@
     "id": "discount",
     "task": "repair",
     "prompt": "fn int discount int price percent in and >= price 0 and >= percent 0 <= percent 100 return * div price 100 percent",
-    "goal": "Вычислить величину скидки с усечением результата. Избежать переполнения на всех допустимых входах.",
+    "goal": "Compute the discount amount, truncating the result toward zero. Avoid overflow for all valid inputs.",
     "checks": [
       [
         [

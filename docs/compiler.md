@@ -1,115 +1,115 @@
-# План реализации нативного компилятора
+# Native compiler implementation plan
 
-[Спецификация](language.md) · [Протокол](protocol.md) · [Проверочные случаи](../spec/cases.json)
+[Language specification](language.md) · [Protocol](protocol.md) · [Test corpus](../spec/cases.json)
 
-**Состояние проекта.** Шаги 0–5 реализованы в [версии 0.1.0](release-0.1.md), шаги 6–7 в [версии 0.2.0](release-0.2.md), шаги 8–9 в [версии 0.3.0](release-0.3.md). Следующий шаг 10 посвящён формальной проверке контрактов. Для проверки завершённых шагов из корня проекта запустите `./tools/ci.sh`.
+**Project status** Steps 0–5 shipped in [0.1.0](release-0.1.md), steps 6–7 in [0.2.0](release-0.2.md), and steps 8–9 in [0.3.0](release-0.3.md). Step 10 covers formal contract verification. Run `./tools/ci.sh` from the project root to verify completed work.
 
-## 1. Архитектурное решение
+## 1. Architecture
 
-Первая целевая платформа — Linux x86-64 в WSL. Предлагаемый стек — Python 3.12+ для компилятора, C11 для генерируемого кода и библиотеки исполнения, GCC для получения бинарного файла. В проекте уже проверен этот маршрут сборки. Готовая программа запускается без Python. Внешний C-компилятор изолирован за одним интерфейсом. В дальнейшем к нему можно добавить LLVM или WebAssembly без изменения правил языка.
+The initial target is Linux x86-64 under WSL. The compiler uses Python 3.12+, generated C11 and a C runtime library, with GCC producing the executable. This build path has been tested. The resulting program runs without Python. A single interface isolates the external C compiler so LLVM or WebAssembly can be added without changing language semantics.
 
-`experiment/` остаётся контрольной реализацией ограниченного подмножества. В ней разбор, проверка типов и эмиссия C совмещены в `Compiler.expr`. Для нового компилятора их стоит разделить с первого коммита. Иначе сложно делать локальные подсказки, сохранять порядок ошибок и проверять несколько способов генерации.
+`experiment/` remains a reference implementation of a limited subset. It combines parsing, type checking, and C emission in `Compiler.expr`. Separate these stages in the main compiler to support local editing, deterministic error ordering, and multiple code generation paths.
 
 ```text
-Исходник UTF-8 и карта позиций
-└─ Лексер → парсер → синтаксическое дерево (AST)
-   ├─ Печать с комментариями → fmt
-   └─ Сбор модулей и сигнатур → разрешение имён → проверка типов
-      ├─ Интерфейсы и частичное дерево → interface, holes, fill
-      └─ Завершённое типизированное дерево
-         ├─ Эталонное исполнение → сравнение с нативной программой
-         ├─ Условия на путях исполнения → решатель SMT
-         └─ Блоки SSA → проверка промежуточного представления (IR)
-            └─ Оптимизация → повторная проверка IR
-               └─ Генератор C11 + библиотека исполнения → GCC → бинарный файл
+UTF-8 source and source map
+└─ Lexer → parser → AST
+   ├─ Formatting with comments → fmt
+   └─ Module and signature collection → name resolution → type checking
+      ├─ Interfaces and partial AST → interface, holes, fill
+      └─ Complete typed AST
+         ├─ Reference execution → comparison with native execution
+         ├─ Execution path conditions → SMT solver
+         └─ SSA blocks → IR verification
+            └─ Optimization → IR re-verification
+               └─ C11 generator + runtime → GCC → executable
 ```
 
-Эталонный исполнитель используется для тестов и повторения контрпримеров. Обычная сборка проходит от типизированного дерева через IR к C11. Отсутствие решателя и инструментов замера токенов не мешает `check`, `build` и `test`.
+The reference interpreter supports tests and counterexample replay. Normal builds lower the typed AST to IR and emit C11. The solver and token-counting tools are optional for `check`, `build`, and `test`.
 
-### Предлагаемые границы компонентов
+### Component responsibilities
 
-| Будущий путь | Ответственность и результат |
+| Component | Responsibility |
 |---|---|
-| `src/p/source.py`, `diagnostics.py` | Неизменяемый снимок файла, диапазоны байтов, преобразование в строку и колонку, сериализация |
-| `src/p/lexer.py`, `parser.py`, `syntax.py` | Лексемы, дерево исходника, идентификатор каждого узла и его позиция |
-| `src/p/format.py` | Каноническая печать с комментариями, печать чистого дерева для модели |
-| `src/p/modules.py`, `resolve.py` | Граф зависимостей, таблицы имён, ссылки на объявления |
-| `src/p/types.py`, `check.py` | Структурные типы, номинальные записи, контракты, типизированные выражения и ограничения пропусков |
-| `src/p/reference.py` | Независимая семантика на значениях Python с явными границами языка |
-| `src/p/ir/` | Построение графа управления, проверка инвариантов, безопасные преобразования |
-| `src/p/backend/c11.py` | Детерминированные идентификаторы C, эмиссия функций, вызов компоновщика через драйвер |
-| `runtime/` | Значения, стек вызовов, проверяемая арифметика, выделение памяти, преобразование JSON |
-| `src/p/editor.py`, `verify.py` | Работа с неполным деревом и доказательными обязательствами |
-| `src/p/driver.py`, `bin/p` | Команды, коды завершения, временные файлы и атомарная публикация артефакта |
-| `tests/`, `bench/` | Тесты совместимости, генераторы программ, проверка диагностики и эксперименты с моделями |
+| `src/p/source.py`, `diagnostics.py` | Immutable source snapshots, byte ranges, line and column conversion, serialization |
+| `src/p/lexer.py`, `parser.py`, `syntax.py` | Tokens, source AST, node IDs and locations |
+| `src/p/format.py` | Canonical formatting with comments and comment-free model input |
+| `src/p/modules.py`, `resolve.py` | Dependency graph, symbol tables, references to declarations |
+| `src/p/types.py`, `check.py` | Structural types, nominal records, contracts, typed expressions, hole constraints |
+| `src/p/reference.py` | Independent interpreter with explicit language bounds |
+| `src/p/ir/` | Control-flow graph construction, invariant checking, safe transformations |
+| `src/p/backend/c11.py` | Deterministic C identifiers, function emission, linker invocation |
+| `runtime/` | Values, call stack, checked arithmetic, allocation, JSON conversion |
+| `src/p/editor.py`, `verify.py` | Partial AST editing and proof obligations |
+| `src/p/driver.py`, `bin/p` | Commands, exit codes, temporary files, atomic output publication |
+| `tests/`, `bench/` | Conformance tests, program generators, diagnostic checks, model experiments |
 
-### Инварианты на границах
+### Boundary invariants
 
-- `Span(file_id, start, end)` хранит диапазон исходных байтов. Нормализация CRLF сохраняет обратное соответствие. Синтетическая проверка наследует диапазон вызвавшего её узла.
-- В AST остаются исходные имена и порядок, включая неисполненные ветви. Комментарии хранятся отдельно. Разбор не требует таблицы функций.
-- После разрешения имён каждое использование содержит идентификатор объявления. После проверки типов у каждого завершённого выражения есть единственный `TypeId`. Неизвестный тип и `?` запрещены на входе IR.
-- У каждой инструкции IR есть тип, исходный диапазон и признак возможности отказа. Каждое значение определяется ровно один раз. Вычисление с ошибкой имеет явный выход по ошибке. Оптимизатор не может потерять этот переход.
-- Внутри исполняемого ядра ошибка представляется данными. Только внешняя оболочка печатает JSON и завершает процесс. Это необходимо для запуска нескольких тестов и диагностики вложенных вызовов.
+- `Span(file_id, start, end)` refers to original bytes. CRLF normalization retains a reverse mapping. Synthetic checks inherit the triggering node's range.
+- The AST retains source names and order, including unexecuted branches. Comments are stored separately. Parsing does not require a function table.
+- After name resolution, every reference contains a declaration ID. After type checking, every complete expression has one `TypeId`. Unknown types and `?` are forbidden at the IR boundary.
+- Each IR instruction has a type, source range, and failure flag. Each value has exactly one definition. A potentially failing computation has an explicit error exit that optimizations must preserve.
+- Errors are represented as data inside the runtime. Only the outer wrapper prints JSON and terminates the process, allowing multiple tests and nested-call diagnostics.
 
-## 2. Очерёдность выпусков
+## 2. Release sequence
 
-| Выпуск | Шаги | Проверяемый результат |
+| Release | Steps | Verifiable outcome |
 |---|---|---|
-| 0.1 | 0–5 | Сквозная нативная сборка одной функции, контракты и отрицательные тесты |
-| 0.2 | 6–7 | Вызовы и модули, формирование подсказок и проверка исправлений |
-| 0.3 | 8–9 | Все типы, Unicode, коллекции и многофайловое приложение |
-| 0.4 | 10–11 | Формальная проверка подмножества и безопасные оптимизации |
-| 1.0 | 12–13 | Проверенный выпуск, документация, стабильный протокол, результаты измерений |
+| 0.1 | 0–5 | End-to-end native compilation of one function, contracts, negative tests |
+| 0.2 | 6–7 | Calls, modules, context generation, replacement validation |
+| 0.3 | 8–9 | All types, Unicode, collections, multi-file applications |
+| 0.4 | 10–11 | Formal verification of a subset and safe optimizations |
+| 1.0 | 12–13 | Validated release, documentation, stable protocol, measurements |
 
-Номера задают зависимости работ. Сбор эталонных задач для моделей начинается с шага 0. Улучшение метрик генерации проверяется отдельно от соответствия компилятора языку.
+The numbers describe work dependencies. Collect reference tasks for models from step 0. Evaluate generation metrics independently of compiler conformance.
 
-## 3. Пошаговая реализация
+## 3. Step-by-step implementation
 
-### Шаг 0. Зафиксировать поведение до изменений
+### Step 0. Record baseline behavior
 
-1. Запустить старый `unittest` и `tools/check_spec.py --core`. Сохранить версии инструментов и результаты в CI.
-2. Разметить сценарии из `spec/cases.json` по первому выпуску, в котором они должны работать. Добавлять к каждой новой операции как минимум успешный случай, границу и ошибку.
-3. Выделить независимый набор задач для генерации, понимания и исправления кода. Записать ожидаемые результаты до настройки ключевых слов.
+1. Run the existing `unittest` suite and `tools/check_spec.py --core`. Record tool versions and CI results.
+2. Label cases in `spec/cases.json` with the first release that should support them. Add a successful case, a boundary case, and an error case for each new operation.
+3. Set aside independent generation, comprehension, and repair tasks. Record expected results before tuning keywords.
 
-**Готово, когда** чистая копия проекта воспроизводит базовые проверки. Различия старого `E_ARITH` и новых кодов записаны в таблице миграции тестов. Ранее разработанный прототип не изменён.
+**Done when** a clean checkout reproduces the baseline checks. Differences between `E_ARITH` and the new codes are documented in the test migration table. The original prototype is unchanged.
 
-### Шаг 1. Текст, позиции и единая диагностика
+### Step 1. Source text, locations, and diagnostics
 
-1. Реализовать `SourceFile` с исходными байтами, индексом начал строк и картой CRLF. Декодировать строго в UTF-8.
-2. Описать тип `Diagnostic` по [схеме](../spec/diagnostic.schema.json). Разделить данные ошибки, полную и компактную печать JSON и код завершения. Сверить проекции `--compact` с примерами протокола.
-3. Реализовать лексер с классами имён, полными ключевыми словами, отрицательными числами, строками и комментариями. Проверять границы до преобразования литералов. Очень длинное число отвергать сравнением длины и цифр.
-4. Покрыть тестами BOM, повреждённый UTF-8, символы вне BMP, токен после табуляции, отрицательный ноль, CRLF и пустое место в конце файла.
+1. Implement `SourceFile` with original bytes, line-start offsets, and a CRLF mapping. Decode UTF-8 strictly.
+2. Define `Diagnostic` according to the [schema](../spec/diagnostic.schema.json). Separate error data, full and compact JSON serialization, and exit status. Compare `--compact` output with the protocol examples.
+3. Implement a lexer for identifiers, full keywords, negative integers, strings, and comments. Check boundaries before converting literals. Reject very long integers by comparing digit counts and digits.
+4. Test BOMs, invalid UTF-8, characters outside the BMP, tokens after tabs, negative zero, CRLF, and EOF locations.
 
-**Готово, когда** диагностика указывает на точную последовательность исходных байтов и проходит проверку схемы. Для ошибочных исходников нет трассировок Python.
+**Done when** diagnostics identify the exact original bytes and pass schema validation. Invalid source never produces a Python traceback.
 
-### Шаг 2. Парсер, AST и форматтер
+### Step 2. Parser, AST, and formatter
 
-1. Реализовать рекурсивный спуск по [эталонной грамматике](../spec/language.lark). Завести таблицу встроенных операций с числом аргументов и их ролями. У вызовов и литералов коллекций читать до закрывающего разделителя.
-2. Разделить разбор типов, выражений и константных позиций. Сохранять `?` отдельным узлом. В пакетном режиме останавливаться на первой синтаксической ошибке. В редакторе восстанавливаться у следующего `fn`, `type` или раздела тела.
-3. Добавить форматтер с сохранением комментариев. Проверять равенство деревьев без позиций после печати и идемпотентность `fmt(fmt(s)) = fmt(s)`.
-4. Использовать Lark как независимую проверку формы. Ограничения соседних лексем, глубины и семантики тестировать отдельно.
+1. Implement recursive descent from the [reference grammar](../spec/language.lark). Define built-in operations by arity and argument roles. Read calls and collection literals through their closing delimiters.
+2. Separate parsing of types, expressions, and constant positions. Represent `?` as a distinct node. Batch parsing stops at the first syntax error. Editor recovery resumes at the next `fn`, `type`, or body section.
+3. Preserve comments in the formatter. Check AST equality after printing, ignoring locations, and check `fmt(fmt(s)) = fmt(s)`.
+4. Use Lark as an independent syntax check. Test token adjacency, depth, and semantic constraints separately.
 
-**Готово, когда** парсер принимает все положительные примеры, отклоняет синтаксически неверные случаи из корпуса и локализует лишнюю или пропущенную лексему. Изменение отступов и допустимых разделителей сохраняет структуру.
+**Done when** the parser accepts all positive cases, rejects syntactically invalid corpus cases, and locates extra or missing tokens. Changes to indentation and permitted separators preserve structure.
 
-### Шаг 3. Статический анализ ядра
+### Step 3. Static analysis of the core
 
-1. Ввести `SymbolId` и таблицу областей видимости. Сначала поддержать одну функцию, `int` и `bool`. Разворачивать группы параметров в позиционную сигнатуру.
-2. Проверять инициализатор до добавления имени. Проверять оба плеча `if` независимо от значения условия. Проверять типы даже в недостижимом коде.
-3. Сделать отдельное окружение для каждого вида контракта. У `out` доступны параметры и `result`. Зарезервировать представление пропуска и режим проверки завершённого файла.
-4. Проверять число аргументов теста, константность, типы и допустимые коды `fails`. Реализовать `p check` без зависимости от GCC.
+1. Introduce `SymbolId` and a scope table. Initially support one function, `int`, and `bool`. Expand parameter groups into positional signatures.
+2. Check initializers before introducing names. Check both `if` branches regardless of the condition, including unreachable code.
+3. Use separate environments for each contract kind. `out` sees parameters and `result`. Reserve a representation for holes and a mode for checking complete files.
+4. Check test arity, constant validity, types, and permitted `fails` codes. Implement `p check` without GCC.
 
-**Готово, когда** `return + x true` отвергается на `true` с `exp=int` и `got=bool`. Ветка `if true 1 false` не проходит. Положительные тесты обоих [примеров ядра](../examples/core) проходят статическую проверку.
+**Done when** `return + x true` is rejected at `true` with `exp=int` and `got=bool`. `if true 1 false` is rejected. Both [core examples](../examples/core) pass static checks.
 
-### Шаг 4. Эталонное исполнение и типизированный IR
+### Step 4. Reference execution and typed IR
 
-1. Реализовать на Python обход проверенного дерева без `eval`. Операции над целыми вычислять точно и проверять после каждого узла. Усечение частного реализовать на модулях чисел с восстановлением знака, не использовать деление через float.
-2. Представить ветвления базовыми блоками. Передавать результат через параметр блока соединения. Хранить у каждого отказа код и позицию.
-3. Добавить проверяющий проход для существования терминаторов, числа и типов аргументов переходов, доминирования определений над использованиями, типов возврата и отсутствия пропусков.
-4. Реализовать текстовый вывод `--emit ir` со стабильной нумерацией. Зафиксировать примеры короткого замыкания и двух возможных ошибок.
+1. Walk the checked tree in Python without `eval`. Compute integers exactly and check each node's bounds. Truncate division toward zero using absolute values and sign restoration, without floating-point division.
+2. Represent branches as basic blocks. Pass results through join-block parameters. Store the code and location of each failure.
+3. Verify terminators, branch argument counts and types, dominance of definitions over uses, return types, and absence of holes.
+4. Implement stable textual numbering for `--emit ir`. Record short-circuit cases and cases with two possible failures.
 
-**Готово, когда** эталон воспроизводит числовые границы и порядок отказов, а намеренно повреждённый IR отвергается до запуска генератора C.
+**Done when** the reference interpreter reproduces numeric bounds and failure ordering, and deliberately corrupted IR is rejected before C generation.
 
-#### Пример понижения в IR
+#### Example lowering to IR
 
 ```p
 fn int guarded int x y
@@ -118,7 +118,7 @@ test 9 0 0
 test 9 2 4
 ```
 
-Эскиз внутреннего представления для `guarded` приведён ниже. `checked_div` проверяет ноль и переполнение. Ветвь со значением по умолчанию не содержит деления.
+The following is a sketch of the IR. `checked_div` checks for zero and overflow. The fallback branch performs no division.
 
 ```text
 entry(x:int, y:int)
@@ -133,17 +133,17 @@ join(value:int)
   return value
 ```
 
-Запись `fail(source_div)` условно обозначает выход с первичным кодом и позицией операции деления. При выборе IR полезен [пример блоков с аргументами в MLIR](https://mlir.llvm.org/docs/LangRef/). Зависимость от библиотеки MLIR для этого представления не требуется.
+`fail(source_div)` denotes an exit with the original error code and division location. [MLIR block arguments](https://mlir.llvm.org/docs/LangRef/) provide a useful reference. This representation requires no MLIR dependency.
 
-### Шаг 5. Генератор C11, драйвер и первая сборка
+### Step 5. C11 generator, driver, and first build
 
-1. Выдавать C-имена по числовым идентификаторам. Строки и пути передавать как закодированные данные. Объявлять временные переменные для операндов в порядке исходника. Использовать блоки и переходы вместо одного вложенного выражения. Правила вычисления выражений C см. в [проекте C11, разделы 6.5 и 6.5.2.2](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf).
-2. Для двух `int` расширять операнды до `int64_t` **до** арифметики. Проверять делитель до операции и диапазон перед сужением. На тесте минимального числа и `-1` остаток должен быть нулём.
-3. Реализовать явный возврат нормального значения или отказа из функций. Добавить оболочку ввода-вывода для `int` и `bool` по [протоколу](protocol.md). Встроенные тесты вести через отдельную точку входа.
-4. Реализовать `build`, `run`, `test` и `--emit c`. Вызывать GCC массивом аргументов, писать во временную папку, сохранять существующую сборку при ошибке. Проверить работу при пути с пробелами и кириллицей.
-5. Сравнить эталон, GCC `-O0` и `-O2`. Для общего подмножества добавить прежние 234 набора входов. Отдельно проверять пределы чисел, строгие `let` и короткое замыкание.
+1. Generate C names from numeric IDs. Encode strings and paths as data. Declare temporaries in source evaluation order. Use blocks and jumps instead of a single nested expression. See [C11 sections 6.5 and 6.5.2.2](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) for expression evaluation rules.
+2. Widen both `int` operands to `int64_t` before arithmetic. Check the divisor before the operation and the range before narrowing. The remainder of the minimum integer by `-1` must be zero.
+3. Return either a normal value or a failure explicitly. Add the `int` and `bool` I/O wrapper described in the [protocol](protocol.md). Use a separate entry point for built-in tests.
+4. Implement `build`, `run`, `test`, and `--emit c`. Invoke GCC with an argument array, write to a temporary directory, and preserve the previous output on failure. Test paths containing spaces and Cyrillic characters.
+5. Compare the reference interpreter with GCC at `-O0` and `-O2`. Include the original 234 input sets for the shared subset. Test numeric limits, eager `let`, and short-circuit evaluation separately.
 
-**Готово, когда** следующие команды работают в новой реализации. Последний вызов печатает `9`, а исполняемому файлу не нужен интерпретатор Python.
+**Done when** these commands work and the final invocation prints `9` without requiring Python at runtime.
 
 ```sh
 p check examples/core/clamp.p
@@ -152,98 +152,97 @@ p build examples/core/clamp.p --entry clamp -o ./clamp
 printf '%s\n' '[17,0,9]' | ./clamp
 ```
 
-### Шаг 6. Модули, вызовы и рекурсия
+### Step 6. Modules, calls, and recursion
 
-1. Реализовать загрузку графа `use`, обнаружение циклов, детерминированный порядок и запрет транзитивного доступа. Делать два прохода по объявлениям — сбор всех сигнатур и проверка тел.
-2. Перевести пользовательские вызовы в IR со строго вычисленными аргументами. Добавить карту позиций по модулям и передачу ошибок без замены кода.
-3. Реализовать логический стек из управляемых кадров с адресом продолжения, живыми значениями и данными для `out`. Не полагаться на размер стека C или лимит рекурсии Python. Определить один счётчик глубины для обычных вызовов, контрактов и функций обхода.
-4. Реализовать экспорт интерфейса. Проверить прямую и взаимную рекурсию, вызовы вперёд, отличающиеся имена модулей и совпадающие имена функций.
+1. Load the `use` graph, detect cycles, define deterministic traversal order, and prohibit transitive name access. Collect signatures before checking bodies.
+2. Lower calls to IR with eagerly evaluated arguments. Track source locations across modules and propagate original error codes.
+3. Implement a managed call stack with continuation addresses, live values, and data for `out`. Avoid dependence on the C stack or Python recursion limit. Use one depth counter for calls, contracts, and collection callbacks.
+4. Export interfaces. Test direct and mutual recursion, forward references, distinct module names, and identical function names in different modules.
 
-**Готово, когда** [факториал](../examples/v1/recursive.p) возвращает `120` для `5` и `E_OVERFLOW` для `13`. Проверены успешная глубина 1024 и отказ при попытке глубины 1025. Циклический импорт отвергается до анализа тел.
+**Done when** [factorial](../examples/v1/recursive.p) returns `120` for `5` and `E_OVERFLOW` for `13`. Depth 1024 succeeds and 1025 fails. Import cycles are rejected before body analysis.
 
-### Шаг 7. Незавершённый код и локальные исправления
+### Step 7. Incomplete code and local repair
 
-1. На этапе проверки типов дать каждому пропуску переменную типа. Объединять ограничения сигнатуры, родителя и соседних выражений. Выгружать неопределённые ограничения без выдуманного типа.
-2. Реализовать `holes` и `fill`. Перед подстановкой проверять, что указанное выражение полностью разобрано, после неё сравнивать дерево вне исходного узла. Проверить попытку добавить второй `return` или изменить `test`.
-3. Для пакетных исправлений передавать модели минимальный интерфейс и область видимости. Любой результат повторно проверять обычным компилятором. Отдельным экспериментом оценить ограничение декодирования по префиксу.
-4. Добавить кэш сигнатур. Изменение тела без изменения публичного контракта позволяет повторно использовать результаты проверки типов клиентов. При линковке, исполнении тестов и доказательствах учитывать изменившиеся тела.
+1. Assign each hole a type variable. Unify constraints from signatures, parent expressions, and neighboring expressions. Report unresolved constraints without inventing a concrete type.
+2. Implement `holes` and `fill`. Parse the entire replacement before substitution and compare the tree outside the original node afterward. Test attempts to add a second `return` or change a `test`.
+3. Provide the model with the minimal interface and scope for batch repair. Recheck every result with the normal compiler. Test replacements against the original snapshot.
+4. Measure prefix filtering separately from model generation, including partial tokens and UTF-8 sequences.
 
-**Готово, когда** `return if ? x y` требует `bool`, корректная замена строится, неверная отвергается. Открытые пропуски никогда не попадают в бинарный файл. При `== ? ?` инструмент сохраняет связь типов до выяснения значения.
+**Done when** valid replacements pass, invalid patches leave the source unchanged, and linked holes retain their type constraints.
 
-### Шаг 8. Составные значения и владение памятью
+### Step 8. Composite types and collections
 
-1. Добавлять в указанном порядке диапазоны, пары, варианты `opt` и `res`, записи, затем строки. На каждый вид расширять проверку типов, эталон, IR, C, JSON и сравнение результатов. Добавить явные теги вариантов и проверку активной ветви `match`.
-2. Представлять составные значения неизменяемыми блоками с дескриптором типа и подсчётом ссылок. Циклы значений исключены правилами языка. Определить передачу владения по каждому ребру графа. Временные значения освобождать также на отказах и при раннем выходе из теста.
-3. Для строк хранить число байтов и число скалярных значений. Проверять UTF-8, разрешённые символы, экранирование, нулевую длину и индексацию многобайтового текста. Проверить повторяющиеся JSON-ключи до преобразования объекта в словарь.
-4. Ограничения `range` проверять на границе JSON и при конструировании. Отдельно различать `err` как возвращаемое значение и отказ в процессе исполнения.
+1. Implement strings, ranges, pairs, records, options, results, vectors, and fixed-size arrays. Validate type parameters and reject cyclic record definitions.
+2. Add constructors, field access, exhaustive matching, checked conversions, and collection operations. Preserve left-to-right evaluation and short-circuit behavior.
+3. Lower composite operations to typed IR with explicit ownership and failure paths. Compare native results with the reference interpreter.
 
-**Готово, когда** все примеры из [types.p](../examples/v1/types.p) и [prices.p](../examples/v1/prices.p) проверены обеими реализациями. Прогоны под средствами контроля памяти включают все аварийные ветви.
+**Done when** the specification corpus covers valid values, invalid types, bounds, Unicode scalar indexing, and collection callback failures.
 
-### Шаг 9. Последовательности и итерации
+### Step 9. Runtime ownership and JSON
 
-1. Реализовать литералы, проверку формы массивов, пустые коллекции, доступ по индексу, преобразование длины, конкатенацию и сравнение. Проверять размер до выделения памяти, включая произведение числа элементов и размера элемента.
-2. Ввести `map`, `filter`, `fold`, `find` и `repeat`. По имени функции генерировать специализированный цикл с прямым вызовом. Для сборки результата разрешён внутренний буфер, который недоступен из языка.
-3. Добавить `zip`, `sort` и `sum`. Сохранить последовательное сложение и первый отказ. Покрыть пустые входы, отрицательные индексы, длину ноль, разную длину входов `zip` и остановку `find` на первом совпадении.
-4. Проверить многофайловое приложение со сквозным JSON-вводом, записями, вызовами и контрактами. Подключить весь [корпус](../spec/cases.json) к обеим конфигурациям сборки.
+1. Implement immutable reference-counted values with type descriptors. Track both byte and scalar counts for strings.
+2. Define ownership transfers for arguments, block parameters, projections, and container elements. Release temporary buffers and active frames on failure.
+3. Implement JSON validation and serialization for all supported types. Report the path to invalid input.
+4. Test allocation failures, partial input cleanup, and nested failures with memory sanitizers.
 
-**Готово, когда** [collections.p](../examples/v1/collections.p) и [order.p](../examples/v1/order.p) проходят тесты. Зафиксирован результат `18` для примера заказа из протокола. `python3 tools/check_spec.py --compiler ./bin/p --release 0.3` завершается с кодом 0.
+**Done when** multi-module programs agree with the reference interpreter at both optimization levels and memory checks pass.
 
-### Шаг 10. Проверка контрактов решателем
+### Step 10. Formal contract verification
 
-1. Выделить скалярное подмножество из [протокола](protocol.md). Переводить типизированное дерево в условия на пути исполнения. Использовать математические целые с явными ограничениями или [битовые векторы Z3](https://microsoft.github.io/z3guide/docs/theories/Bitvectors/) с расширением и явными предикатами переполнения.
-2. Для каждого входа проверять безопасность вычисления `in`. Отдельно искать хотя бы один допустимый вход. По каждой достижимой ветви искать нарушение `assert`, условий вызова, арифметики или `out`. Включать в формулу только исполняемые ветви и соблюдать усечение к нулю.
-3. Для ациклических вызовов подставлять проверяемые тела с переименованием локальных переменных. Учитывать порядок ошибок и предел глубины. При превышении лимита анализа возвращать `unknown`.
-4. Воспроизводить найденный вход через эталон. При расхождении помечать дефект верификатора, блокировать вывод `proved`. Для рекурсии и неподдержанных типов выдавать явный статус с причиной.
+1. Define the supported subset and the `verify` [protocol](protocol.md). Translate typed ASTs into execution path conditions. Use mathematical integers with explicit bounds or [Z3 bit vectors](https://microsoft.github.io/z3guide/docs/theories/Bitvectors/) with explicit overflow predicates.
+2. Check that `in` is defined for all typed inputs and that at least one valid input exists. Search each reachable branch for violations of assertions, callee preconditions, arithmetic bounds, or `out`. Model only evaluated branches and truncate division toward zero.
+3. Inline acyclic calls with renamed locals. Account for error ordering and call depth. Return `unknown` when analysis limits are exceeded.
+4. Replay counterexamples in the reference interpreter. A mismatch indicates a verifier defect and must prevent a `proved` result. Report unsupported types and recursion with an explicit reason.
 
-**Готово, когда** у правильного `clamp` со строгим контрактом получается `proved`, у подмены `return lo` — воспроизводимый контрпример. `in false` даёт `vacuous`, неподдерживаемая программа — `unknown`. Слабый контракт из прототипа демонстрирует границу доказательства.
+**Done when** a correct `clamp` with a strong contract is `proved`, replacing its body with `return lo` yields a reproducible counterexample, `in false` is `vacuous`, and unsupported programs are `unknown`. A weak contract demonstrates the limits of proof.
 
-### Шаг 11. Оптимизатор и воспроизводимость
+### Step 11. Optimization and reproducibility
 
-1. Начать со свёртки безопасных констант, удаления недостижимых блоков и неиспользуемых **безотказных** вычислений. Сохранять возможность отказа у неиспользуемого `let`. Не превращать потенциальную аварию в ошибку сборки.
-2. Применять локальное устранение повторов только при доказанной эквивалентности путей и доступности значения. Не менять ассоциативность проверяемого сложения. В частности, `+ + 2147483647 1 -1` должно завершиться переполнением.
-3. После каждого прохода запускать проверку IR и дифференциальные тесты. Упорядочить нумерацию сущностей по исходнику. Записывать версию компилятора, флаги, целевую платформу и версии внешних инструментов в отчёт сборки.
-4. Для каждой ошибки сравнивать код, модуль и позицию на эталоне, в режимах `-O0` и `-O2`. Для успеха сверять канонический stdout побайтово.
+1. Start with safe constant folding, unreachable block removal, and elimination of unused computations proven unable to fail. Preserve possible failures in unused `let` initializers. Do not turn a runtime failure into a build error.
+2. Eliminate local duplicates only when path equivalence and value availability are proved. Do not reassociate checked addition. `+ + 2147483647 1 -1` must overflow.
+3. Run IR verification and differential tests after each pass. Number entities in source order. Record compiler version, flags, target, and external tool versions in the build report.
+4. Compare error codes, modules, and locations across the reference interpreter, `-O0`, and `-O2`. Compare successful canonical stdout byte for byte.
 
-**Готово, когда** изменение порядка файлов в каталоге, локали и рабочего каталога не меняет результат. Ветка с двумя авариями сохраняет первую ошибку во всех конфигурациях.
+**Done when** directory enumeration order, locale, and working directory do not change results. A branch with two possible failures reports the first in every configuration.
 
-### Шаг 12. Проверить пользу для языковых моделей
+### Step 12. Evaluate benefits for language models
 
-Замеры [исходного эксперимента](../experiment/README.md) служат начальной точкой. В `o200k_base` группировка параметров дала 166 токенов против 181, но отдельные выражения заняли 79 против 66 у компактного C. Все параметры в исходной выборке были целыми. Необходимо проверить смешанные типы и реальные программы.
+The [original experiment](../experiment/README.md) provides a baseline. With `o200k_base`, parameter grouping used 166 tokens versus 181, while individual expressions used 79 versus 66 for compact C. All original parameters were integers. Test mixed types and realistic programs next.
 
-| Ось | Сравнение |
+| Dimension | Comparison |
 |---|---|
-| Язык | .p, компактный C, Python с аннотациями и без них, одинаковые задачи и допустимые входы |
-| Задача | Генерация функции, заполнение узла, исправление ошибки, предсказание результата, поиск дефекта |
-| Сложность | Скалярные вычисления, строки, коллекции, несколько модулей, обработка ошибок |
-| Доступный контекст | Полный исходник или сигнатуры с контрактами. Одинаково доступные сведения для всех языков |
-| Особенности .p | Отдельно измерить сокращение ключевых слов, группировку типов, операции коллекций, подсказки типов и ограничения декодирования |
+| Language | .p, compact C, annotated and unannotated Python, with identical tasks and valid inputs |
+| Task | Function generation, hole filling, repair, result prediction, defect detection |
+| Complexity | Scalars, strings, collections, multiple modules, error handling |
+| Context | Full source or signatures and contracts, with equivalent information for every language |
+| .p features | Measure keyword length, type grouping, collection operations, type hints, and decoding constraints separately |
 
-До прогонов зафиксировать набор задач, версии моделей и токенизаторов, параметры генерации и одинаковый бюджет исправлений. Вынести независимые тесты из изменяемой части. Для сравнения с C и Python явно определить одинаковые границы арифметики и наблюдаемый результат. Сохранить исходные попытки, диагностику и итог каждой задачи. Повторы одной задачи не использовать как независимые задачи при оценке разброса.
+Before runs, freeze tasks, model and tokenizer versions, generation settings, and equal repair budgets. Keep independent tests outside editable source. Define identical arithmetic bounds and observable results for C and Python. Save attempts, diagnostics, and outcomes. Do not treat repeated runs of one task as independent tasks when estimating variation.
 
-Основная метрика — сумма входных и выходных токенов всех попыток, включая инструкции по синтаксису и исправления, делённая на число решённых задач. При нуле решённых значение считается бесконечным. Рядом публиковать долю верных первых решений, долю решённых при заданном лимите, время, число исправлений и результаты понимания. Разделять стоимость первого знакомства с языком и повторного использования контекста.
+The primary metric is total input and output tokens across all attempts, including syntax instructions and repairs, divided by solved tasks. With zero solved tasks, the value is infinite. Also report first-attempt accuracy, success within budget, time, repair count, and comprehension results. Separate initial language instruction cost from reused context.
 
-**Готово, когда** отчёт воспроизводим и показывает результаты по каждой модели и виду задачи с интервалами неопределённости. Утверждение об экономии допустимо только при сопоставимой корректности. Если улучшения нет, сохранить отрицательный результат и исследовать причины до изменения грамматики.
+**Done when** a reproducible report gives results by model and task type with uncertainty intervals. Claim savings only at comparable correctness. If there is no improvement, retain the negative result and investigate before changing the grammar.
 
-### Шаг 13. Подготовить выпуск 1.0
+### Step 13. Prepare release 1.0
 
-- Запустить CI с чистой сборкой, всеми примерами, корпусом диагностики и проверками `fmt`. Для каждого оператора и кода ошибки иметь хотя бы один тест его собственного поведения.
-- Генерировать корректные типизированные деревья, сравнивать эталон с двумя конфигурациями GCC. Вносить одиночные ошибки в типы, имена и синтаксис. Минимизировать найденные расхождения и сохранять как регрессионные тесты.
-- Добавить многофайловые сценарии импорта, проверку диапазонов на Unicode и CRLF, нехватки памяти, вложенных ошибок и повреждённого JSON. Проверять утечки и неопределённое поведение при сборках с диагностикой памяти.
-- Сверить нормативную грамматику, таблицу операций, формат данных, команды и примеры с реализацией. Опубликовать инструкцию установки, перечень поддерживаемых целей и миграцию с прототипа.
-- Зафиксировать версию языка и диагностического протокола. Сохранить сборочную конфигурацию и проверить запуск бинарного файла в чистой системе с совместимой системной библиотекой без Python и GCC.
+- Run CI from a clean build with all examples, diagnostic cases, and `fmt` checks. Cover every operator and error code with at least one dedicated test.
+- Generate valid typed trees and compare reference execution with both GCC configurations. Inject single type, name, and syntax errors. Minimize discrepancies and retain them as regression tests.
+- Add multi-file import cases, Unicode and CRLF ranges, allocation failures, nested errors, and malformed JSON. Check for leaks and undefined behavior with sanitizer builds.
+- Check the normative grammar, operation tables, data formats, commands, and examples against the implementation. Publish installation instructions, supported targets, and prototype migration guidance.
+- Freeze language and diagnostic protocol versions. Preserve the build configuration and test the executable on a clean system with a compatible C library and no Python or GCC.
 
-**Критерий выпуска** — все обязательные проверки соответствия проходят, необъяснённых расхождений в эталонных прогонах нет, ограничения опубликованы. Первоначальные 61 сценарий являются стартовым корпусом. Полнота покрытия определяется таблицей операций, диагностик и путей выполнения.
+**Release criterion** All required conformance checks pass, reference runs have no unexplained discrepancies, and limitations are published. The initial 61 cases are a starting corpus. Coverage is determined by operations, diagnostics, and execution paths.
 
-## 4. Первая итерация версии 0.1
+## 4. First 0.1 iteration
 
-Начальная последовательность работ для команды `p check` сохранена для истории проекта.
+The original sequence for `p check` is retained for project history.
 
-1. Добавить каркас пакета, точки входа, загрузку снимка файла, `Span` и объект ошибки с тестами на CRLF и кириллицу.
-2. Реализовать лексер и сверить лексемы функций `clamp` и `ratio` с эталонной грамматикой.
-3. Разобрать заголовок, `in`, `let`, `return`, `out` и `test` в отдельное дерево без эмиссии C.
-4. Добавить `int`, `bool` и проверку операторов на этих двух примерах. Добиться правильного диапазона `[26,30)` для ошибочного `true` из протокола.
-5. Зафиксировать регрессионную проверку `p check examples/core/clamp.p` и отрицательных случаев. Затем расширить синтаксис и форматтер до требований шагов 1–3.
+1. Add the package scaffold, entry points, source loading, `Span`, and a diagnostic object, with CRLF and Cyrillic tests.
+2. Implement the lexer and compare tokens for `clamp` and `ratio` with the reference grammar.
+3. Parse the header, `in`, `let`, `return`, `out`, and `test` into an AST without emitting C.
+4. Add `int`, `bool`, and operator checking for both examples. Verify the `[26,30)` range for the invalid `true` in the protocol.
+5. Add regression checks for `p check examples/core/clamp.p` and negative cases. Then extend syntax and formatting to the requirements of steps 1–3.
 
-## 5. После стабилизации
+## 5. After stabilization
 
-Отдельными предложениями рассмотреть LLVM и WebAssembly через существующий IR, более выраженные ограничения размеров, специализированные коллекции, сервер редактора и протокол явных эффектов. Для работы с файлами или сетью возможна модель `step(state, response) → pair next_state request` с воспроизводимым журналом. Каждое расширение должно пройти те же проверки семантики и расхода токенов.
+Consider LLVM and WebAssembly through the existing IR, stronger size constraints, specialized collections, an editor server, and an explicit effects protocol as separate proposals. File or network operations could use `step(state, response) → pair next_state request` with a reproducible log. Each extension must undergo the same semantics and token-cost evaluation.

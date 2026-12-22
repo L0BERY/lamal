@@ -1,26 +1,26 @@
-# Набор задач для оценки генерации
+# Code generation benchmark
 
-Файл [tasks.json](tasks.json) зафиксирован для версии 0.1 до измерений на моделях. Эти шесть задач отделены от контрольного корпуса самого компилятора. Они проверяют генерацию, заполнение выражения, прогноз результата и исправление логики.
+[tasks.json](tasks.json) is frozen for version 0.1 before model measurements. These six tasks are separate from the compiler conformance corpus. They cover generation, expression filling, result prediction, and logic repair.
 
-При постановке задачи передаются только поля `task`, `prompt`, `goal` и `inputs`, если они присутствуют. Поля `checks` и `expected` остаются у проверяющего. В каждой паре `checks` сначала идут аргументы, затем ожидаемое значение или код аварии. При сравнении JSON значения `true` и `1` различаются.
+Provide only `task`, `prompt`, `goal`, and `inputs` when present. Keep `checks` and `expected` with the evaluator. Each `checks` pair contains arguments followed by the expected value or failure code. JSON comparison must distinguish `true` from `1`.
 
-Для слепой оценки понадобятся дополнительные закрытые задания. Методика сравнения языков описана в [шаге 12 плана](../docs/compiler.md).
+Blind evaluation requires additional private tasks. The [comparison methodology](../docs/compiler.md) is described in step 12.
 
-## Эксперимент с префиксами версии 0.2
+## Version 0.2 prefix experiment
 
-[prefix.py](prefix.py) воспроизводит 30 фиксированных выражений в двух контекстах с ожидаемым типом `int` или `bool`. Контрольный ответ строится через обычный `fill`. Из 60 вариантов полную проверку прошли 15. Здесь оценивается допустимость выражения по синтаксису и типам. Например, `div 4 0` корректно типизировано, хотя завершится ошибкой при исполнении.
+[prefix.py](prefix.py) replays 30 fixed expressions in two contexts expecting `int` or `bool`. The control result is obtained through normal `fill`. Of 60 variants, 15 passed full validation. This measures syntactic and type validity. For example, `div 4 0` is well typed but fails at runtime.
 
-Первый фильтр учитывает форму, видимые имена и арность. Второй дополнительно подставляет незавершённые операнды как пропуски и проверяет ограничения типов. Для частичной лексемы проверяются возможные продолжения. Досрочным отказом считается только отказ строго до последней части. Проверка падает при отбрасывании хотя бы одного допустимого префикса из набора.
+The first filter checks syntax, visible names, and arity. The second also substitutes holes for unfinished operands and checks type constraints. For partial tokens, it checks possible completions. An early rejection must occur strictly before the final piece. The experiment fails if it rejects any valid prefix in the corpus.
 
 ```sh
 python3 bench/prefix.py
-# Дополнительно при установленном tiktoken
-python3 bench/prefix.py --encoding o200k_base
+# Optional, when tiktoken is installed
+python3 bench/prefix.py --tokens
 ```
 
-| Единица разбиения | Досрочный отказ по форме | С учётом типов | Осталось частей после отказа по форме / с типами |
-|---|---:|---:|---:|
-| Байт | 6 из 45 | 39 из 45 | 28 / 259 |
-| Токен o200k_base | 4 из 45 | 31 из 45 | 10 / 90 |
+| Unit | Early rejection by syntax | With types | Remaining pieces after rejection, syntax / types |
+|---|---|---|---|
+| Byte | 6 of 45 | 39 of 45 | 28 / 259 |
+| o200k_base token | 4 of 45 | 31 of 45 | 10 / 90 |
 
-Для второго запуска использован tiktoken 0.14.0. Счётчики остатков суммируют длины непрочитанных суффиксов ошибочных выражений. Это воспроизведение заранее известных ответов на скалярном подмножестве ASCII без комментариев. Генерация моделью, стоимость повторных попыток, задержка и фактическая экономия токенов здесь не измерялись.
+The second run used tiktoken 0.14.0. Remaining-piece counts sum the unread suffix lengths of invalid expressions. This is a replay of known answers in an ASCII scalar subset without comments. It does not measure model generation, retry cost, latency, or actual token savings.

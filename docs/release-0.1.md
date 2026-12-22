@@ -1,8 +1,8 @@
-# Компилятор .p 0.1.0
+# .p compiler 0.1.0
 
-Локальный выпуск для Linux x86-64, включая Ubuntu в WSL. Запускать из [корня проекта](../README.md). Для анализа и форматирования достаточно Python 3.12+. При сборке нативного файла, запуске программы или тестов понадобится GCC в PATH. Команда `./bin/p --version` выводит `p 0.1.0`.
+This local release targets Linux x86-64, including Ubuntu on WSL. Run commands from the [project root](../README.md). Python 3.12+ suffices for analysis and formatting. GCC on PATH is required to build or run native programs and tests. `./bin/p --version` prints `p 0.1.0`.
 
-## Программа
+## Program example
 
 ```p
 fn int main int x y
@@ -16,14 +16,14 @@ test -1 1 fails E_ASSERT
 test 6 -2 fails E_OUT
 ```
 
-Это [contracts.p](../examples/scalar/contracts.p). В одном файле может быть одна функция с любым числом параметров. Группа соседних параметров имеет один явно заданный тип. Локальные имена объявляются один раз через `let тип имя выражение`. Проверяются даже пропускаемые ветви и все тестовые константы.
+This is [contracts.p](../examples/scalar/contracts.p). A file can contain one function with any number of parameters. Adjacent parameters share an explicit type annotation. Local names are bound once using `let type name expression`. Even unselected branches and all test constants are checked.
 
-- `int` — знаковое 32-битное целое. Доступны `+`, `-`, `*`, `div`, `mod`, `min`, `max`, `<`, `<=`, `>` и `>=`. Деление усекается к нулю, остаток имеет знак делимого. Переполнение проверяется при каждой операции.
-- `bool` — `true` или `false`. Доступны `not`, `and`, `or`. Равенство `==` и неравенство `!=` требуют двух операндов одного типа. `if` проверяет типы обоих вариантов и выполняет только выбранный. У `and` и `or` короткое замыкание.
-- Вычисление идёт слева направо. Выполняются все `let` в порядке объявления. `in` видит только параметры, `out` видит параметры и `result`. Для проверки локальных значений служит `assert`. Действуют все проверки даже при `-O2`.
-- `?` означает незаполненное выражение. `check` возвращает первую диагностику `E_HOLE` с областью видимости и ожидаемым типом. Нативная сборка такого файла запрещена.
+- `int` is a signed 32-bit integer. Operations include `+`, `-`, `*`, `div`, `mod`, `min`, `max`, and integer comparisons. Division truncates toward zero; the remainder has the dividend's sign. Each operation checks for overflow.
+- `bool` has values `true` and `false` and operations `not`, `and`, and `or`. Equality and inequality require operands of the same type. `if` checks both branch types but evaluates only the selected branch. `and` and `or` short-circuit.
+- Evaluation proceeds left to right. All `let` bindings are evaluated in declaration order. `in` sees only parameters; `out` sees parameters and `result`. Use `assert` for local checks. Checks remain enabled at `-O2`.
+- `?` denotes an unfilled expression. `check` reports the first `E_HOLE` with its scope and expected type. Native compilation of such a file is forbidden.
 
-## Интерфейс
+## Commands
 
 ```sh
 src=examples/scalar/contracts.p
@@ -39,36 +39,36 @@ mkdir -p build
 printf '[9,2]\n' | ./build/contracts
 ```
 
-Ожидаются четыре успешных теста и результат `4` у обоих запусков. Проверить ошибку исполнения можно командой `printf '[1,0]\n' | ./build/contracts`. Код завершения будет 3, при этом `E_IN` уйдёт в stderr.
+Expect four passing tests and `4` from both program invocations. To test a runtime error, run `printf '[1,0]\n' | ./build/contracts`. It exits with code 3 and writes `E_IN` to stderr.
 
-`fmt` печатает отформатированный текст и оставляет файл неизменным. `fmt --check` возвращает 1 при отличии. `check` работает без GCC. `build` и `run` ищут `main`, если не указан `--entry имя`. У `test` отдельная точка входа для выполнения примеров. Режимы `-O0` и `-O2` передаются GCC. При ошибке сборки сохраняется предыдущий файл назначения. Вывод поверх исходника или его жёсткой ссылки запрещён. Символические ссылки в качестве пути вывода не поддерживаются.
+`fmt` prints formatted source without modifying the file. `fmt --check` exits with 1 on a difference. `check` does not require GCC. `build` and `run` select `main` unless `--entry NAME` is supplied. `test` uses a separate test entry point. GCC receives the `-O0` or `-O2` option. A failed build preserves the previous output. Output may not overwrite a source or its hard link. Symbolic links are unsupported as output paths.
 
-Скомпилированный файл читает один массив скалярных аргументов JSON до EOF. Вход для нуля аргументов — `[]`. Используйте `true` и `false` без кавычек, для чисел — только десятичную запись целого. Неверный вход даёт `E_INPUT`. В stdout выводится одно значение JSON. Форматы диагностик, позиции байтов и коды завершения описаны в [протоколе](protocol.md).
+The executable reads one JSON array of scalar arguments through EOF. Use `[]` for no arguments, unquoted `true` and `false` for Booleans, and decimal integer notation for numbers. Invalid input produces `E_INPUT`. stdout contains one JSON value. See the [protocol](protocol.md) for diagnostic formats, byte offsets, and exit codes.
 
-## Миграция с эксперимента
+## Migration from the experiment
 
-| Прототип | Версия 0.1 |
+| Prototype | Version 0.1 |
 |---|---|
-| `python3 experiment/probe.py file.p -o app` | `./bin/p build file.p --entry имя -o app` |
-| `./app 17 0 9` | Ввод `[17,0,9]` через stdin |
-| `./app --test` | `./bin/p test file.p` с отдельной тестовой сборкой |
-| `E_ARITH` при делении на ноль | `E_DIV_ZERO` на знаке операции |
-| `E_ARITH` при выходе результата за границы | `E_OVERFLOW` на знаке операции |
-| `E_ARG` | `E_INPUT` и путь до аргумента, когда известен |
-| Имя из `let` доступно в `out` | Внутреннюю проверку перенести в `assert` до возврата |
+| `python3 experiment/probe.py file.p -o app` | `./bin/p build file.p --entry NAME -o app` |
+| `./app 17 0 9` | Pass `[17,0,9]` through stdin |
+| `./app --test` | `./bin/p test file.p` builds and runs tests separately |
+| `E_ARITH` for division by zero | `E_DIV_ZERO` at the operator |
+| `E_ARITH` for overflow | `E_OVERFLOW` at the operator |
+| `E_ARG` | `E_INPUT` with an argument path when known |
+| A local `let` visible in `out` | Move internal checks to `assert` before return |
 
-Зарезервированные слова полной грамматики, например `ok` и `err`, нельзя использовать как имена. Импорты, несколько функций, вызовы и составные данные можно разобрать и отформатировать. Сборка этих конструкций потребует следующих версий. Полный интерфейс `holes` и `fill`, доказательство контрактов и собственный оптимизатор также относятся к дальнейшим шагам.
+Reserved words such as `ok` and `err` cannot be used as identifiers. Imports, multiple functions, calls, and composite data can be parsed and formatted. Building them requires later releases. The full `holes` and `fill` interface, contract proofs, and native optimization passes are also later steps.
 
-## Проверка выпуска
+## Release checks
 
-`./tools/ci.sh` фиксирует версии инструментов в журнале. Он проверяет исходный эксперимент, [размеченные сценарии](../spec/cases.json), документацию и [тесты компилятора](../tests). Для уже установленных зависимостей доступны отдельные команды.
+`./tools/ci.sh` logs tool versions and checks the original experiment, the [annotated cases](../spec/cases.json), documentation, and [compiler tests](../tests). With dependencies installed, run:
 
 ```sh
 python3 tools/check_spec.py --core --compiler ./bin/p --release 0.1
 python3 -m unittest discover -s tests -v
 ```
 
-- Из 61 сценария в 0.1 входят 23 отказа до исполнения и 16 примеров запуска. Поле `since` определяет минимальный выпуск. Контрольные наборы для [оценки моделей](../bench/README.md) отделены от тестов языка.
-- [Дифференциальные тесты](../tests/test_differential.py) сравнивают эталонный обход типизированного дерева с нативными программами для 877 наборов аргументов при каждом уровне оптимизации. Это 234 исходных набора, 343 проверки арифметики и 300 проверок порядка операций, условий и контрактов.
-- Проверяется точное совпадение результатов либо диагностик. [Тесты IR](../tests/test_ir.py) дополнительно повреждают переходы, типы, номера значений и выходы по ошибке. Контрольные снимки двух функций хранятся в [tests/golden](../tests/golden).
-- При сборке эталонный исполнитель не используется. Путь до нативного файла проходит через [командный драйвер](../src/p/driver.py), [проверку типов](../src/p/check.py), [IR](../src/p/ir), [генератор C11](../src/p/backend/c11.py) и [библиотеку исполнения](../runtime).
+- Version 0.1 includes 23 pre-execution failures and 16 execution cases out of 61. The `since` field identifies the minimum release. [Model evaluation sets](../bench/README.md) are separate from language tests.
+- [Differential tests](../tests/test_differential.py) compare the reference typed-AST interpreter with native programs for 877 input sets at each optimization level. These include 234 original sets, 343 arithmetic checks, and 300 checks of evaluation order, conditions, and contracts.
+- Results or diagnostics must match exactly. [IR tests](../tests/test_ir.py) also corrupt branches, types, value IDs, and error exits. Two function snapshots are stored in [tests/golden](../tests/golden).
+- Native builds do not use the reference interpreter. The build pipeline passes through the [driver](../src/p/driver.py), [type checker](../src/p/check.py), [IR](../src/p/ir), [C11 generator](../src/p/backend/c11.py), and [runtime](../runtime).

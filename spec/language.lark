@@ -1,6 +1,6 @@
 // .p 1.0 draft. Lark, parser="lalr", lexer="basic".
-// UTF-8, границы лексем, квалифицированные имена и лимиты см. docs/language.md.
-// Ограничения на типы и на константы в test проверяются после разбора.
+// UTF-8, lexemic boundaries, qualified names and limits see docs/language.md.
+// Restrictions on types and constants in the test are checked after analysis.
 start: use_decl* (record | function)+
 use_decl: "use" NAME
 record: "type" CLASS group+

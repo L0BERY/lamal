@@ -1,8 +1,8 @@
-# Компилятор .p 0.2.0
+# .p compiler 0.2.0
 
-Выпуск реализует шаги 6 и 7 [плана](compiler.md). Сохраняются команды и скалярные операции [версии 0.1](release-0.1.md). Из корня проекта в Ubuntu или WSL нужны Python 3.12+ и GCC. Компилятор обходится стандартной библиотекой Python. Готовая программа работает без Python.
+This release implements steps 6 and 7 of the [compiler plan](compiler.md). It retains the commands and scalar operations of [0.1](release-0.1.md). Run from the project root on Ubuntu or WSL with Python 3.12+ and GCC. The compiler uses the Python standard library. Native programs run without Python.
 
-## Несколько модулей
+## Multiple modules
 
 ```p
 use parity
@@ -18,7 +18,7 @@ test 8 16
 test -1 fails E_IN
 ```
 
-В [main.p](../examples/modules/main.p) чётные числа удваиваются. [parity.p](../examples/modules/parity.p) определяет чётность через взаимную рекурсию и вызывает функцию из [arithmetic.p](../examples/modules/arithmetic.p). Файлы располагаются в одном каталоге.
+[main.p](../examples/modules/main.p) doubles even numbers. [parity.p](../examples/modules/parity.p) determines parity through mutual recursion and calls a function from [arithmetic.p](../examples/modules/arithmetic.p). The files are in the same directory.
 
 ```sh
 ./bin/p check examples/modules/main.p
@@ -30,18 +30,18 @@ printf '[8]\n' | ./build/modules
 printf '[5]\n' | ./bin/p run examples/v1/recursive.p --entry fact
 ```
 
-В графе 12 тестов. Результаты последних двух команд — `16` и `120`. Нативная программа содержит код всех модулей. Для вызова отдельной функции из зависимости передайте её файл как корневой и укажите локальное имя в `--entry`.
+The graph contains 12 tests. The last two commands return `16` and `120`. The native executable contains code from all modules. To call a function from a dependency directly, pass that module's file as the root and select its local name with `--entry`.
 
-- Каждый `use name` открывает только квалифицированные обращения `(name.function аргументы)`. Внутри своего файла допустима форма `(function аргументы)`. Вызов без аргументов записывается `(function)`. Все функции видимы прямым импортёрам.
-- Модули проверяются в глубину по порядку импортов, сначала зависимости. Общая зависимость выполняет свои тесты один раз. Несуществующий модуль даёт `E_MODULE`, цикл — `E_IMPORT_CYCLE`, повторное объявление — `E_DUP`. Доступ через неимпортированный модуль даёт `E_SCOPE`, неизвестная функция в доступном модуле — `E_UNKNOWN`.
-- [Загрузчик](../src/p/modules.py) сначала собирает все сигнатуры, затем [анализатор](../src/p/check.py) проверяет тела, включая условия и аргументы. Число аргументов проверяется до их типов. Разрешены прямые и взаимные вызовы, в том числе в контрактах.
-- [Промежуточный код](../src/p/ir/lower.py) содержит квалифицированные цели вызовов. [Проверяющий проход](../src/p/ir/verify.py) сверяет их с таблицей типов до генерации C. `--emit ir` печатает функции всего графа.
-- Вычисление аргументов идёт слева направо. После этого проверяется предел в 1024 одновременно активных вызова с учётом точки входа. На попытке создать кадр 1025 возвращается `E_CALL_DEPTH` по позиции имени вызываемой функции. Условия и постусловия подчиняются тому же пределу.
-- В [C11](../src/p/backend/c11.py) адрес продолжения и значения SSA сохраняются в кадрах в динамической памяти. Размер кадра определяется наибольшим номером SSA в графе. [Эталон](../src/p/reference.py) хранит приостановленные вычисления в явном стеке Python. Оба пути восстанавливают локальные значения после возврата и выполняют `out`. Ошибка во вложенном вызове сохраняет исходный модуль, позицию и поле `fn`.
+- Each `use name` exposes qualified calls such as `(name.function arguments)`. Within a file, use `(function arguments)`. A zero-argument call is written `(function)`. All functions are visible to direct importers.
+- Modules are checked depth first in import order, dependencies first. A shared dependency's tests run once. Missing modules produce `E_MODULE`, cycles `E_IMPORT_CYCLE`, and duplicate declarations `E_DUP`. Access through an unimported module produces `E_SCOPE`; an unknown function in an imported module produces `E_UNKNOWN`.
+- The [loader](../src/p/modules.py) collects signatures before the [checker](../src/p/check.py) checks bodies, including conditions and arguments. Arity is checked before argument types. Direct and mutual calls are allowed, including in contracts.
+- The [IR](../src/p/ir/lower.py) contains qualified call targets. The [verifier](../src/p/ir/verify.py) checks them against the type table before C generation. `--emit ir` prints functions from the entire graph.
+- Arguments are evaluated left to right before the limit of 1024 active calls is checked, including the entry point. Attempting to create frame 1025 produces `E_CALL_DEPTH` at the callee name. Preconditions and postconditions share the same limit.
+- The [C11 backend](../src/p/backend/c11.py) stores continuation addresses and SSA values in heap-allocated frames sized by the largest SSA ID in the graph. The [reference interpreter](../src/p/reference.py) uses an explicit Python stack for suspended computations. Both restore locals and evaluate `out) after return. Nested failures retain their original module, location, and `fn` field.
 
-## Генерация одного выражения
+## Generating one expression
 
-В [choose.p](../examples/editor/choose.p) модели оставлено условие для выбора большего числа.
+The following function has one hole in the comparison that selects the larger value.
 
 ```p
 fn int choose int x y
@@ -63,15 +63,15 @@ printf '> x y\n' | ./bin/p fill "$src" --hole 0 > build/choose.p
 ./bin/p test build/choose.p
 ```
 
-Ожидаемый тип условия — `bool`. Допустимая подстановка `> x y` проходит три теста. Замена `< x y` тоже имеет тип `bool`, но вызовет `E_OUT` на первом тесте. После подстановки всегда полезно выполнить тесты.
+The expected condition type is `bool`. The replacement `> x y` passes all three tests. `< x y` also has type `bool` but produces `E_OUT` on the first test. Run tests after substitution.
 
-`interface` выдаёт открытые сигнатуры, предусловия и постусловия одного модуля без тел и тестов. `holes` печатает по строке JSON на пропуск. `--compact` сокращает ответ для клиента, у которого есть исходный текст. `--context` вместо этого добавляет сигнатуру текущей функции, раздел, локальное выражение и таблицу видимых вызовов. Значения таблицы имеют вид `[типы_параметров,тип_результата]`. Тела соседних функций и тесты туда не входят.
+`interface` exports one module's public signatures, preconditions, and postconditions without bodies or tests. `holes` prints one JSON object per hole. `--compact` reduces the response for clients that already have the source. Alternatively, `--context` includes the current function signature, section, local expression, and visible call table. Table values have the form `[parameter_types,result_type]`. Neighboring function bodies and tests are excluded.
 
-Незавершённым может быть только корневой модуль, и только у `interface`, `holes` и `fill` при проверке типов. `fmt` обрабатывает один файл синтаксически. `check`, `build`, `test` и `run` отклоняют незаполненные пропуски с `E_HOLE`.
+Only the root module may be incomplete, and only `interface`, `holes`, and `fill` allow holes during type checking. `fmt` handles one file syntactically. `check`, `build`, `test`, and `run` reject unfilled holes with `E_HOLE`.
 
-## Пакетное исправление
+## Batch repair
 
-В [batch.p](../examples/editor/batch.p) есть три пропуска. Первые два связаны равенством. Их `exp` равен `null`, пока не выяснен хотя бы один тип. В `related` перечислены связанные номера. Нумерация с нуля общая для функций одного файла.
+[batch.p](../examples/editor/batch.p) contains three holes. The first two are linked by equality. Their `exp` is `null` until at least one type is known. `related` lists linked IDs. Zero-based numbering is shared across functions in a file.
 
 ```sh
 src=examples/editor/batch.p
@@ -81,16 +81,16 @@ printf '%s\n' '{"0":"x","1":"y","2":"- a b"}' | ./bin/p fill "$src" --batch > bu
 ./bin/p test build/batch.p
 ```
 
-[Редактор](../src/p/editor.py) принимает непустой JSON-объект без дублирующихся ключей. Все ключи обозначают номера **исходного снимка**. Разрешена частичная замена. После неё оставшиеся пропуски нумеруются заново. Любой неверный элемент отклоняет весь пакет.
+The [editor](../src/p/editor.py) accepts a nonempty JSON object without duplicate keys. IDs refer to the **original snapshot**. Partial replacement is allowed. Remaining holes are renumbered afterward. Any invalid item rejects the entire batch.
 
-Каждая замена должна быть одним выражением без комментариев и новых пропусков. Подмена разделов, попытка добавить тест или второе объявление и неизвестный номер дают `E_PATCH`. Неверный тип даёт `E_TYPE`. Программа повторно разбирается и проверяется с тем же снимком зависимостей. Дерево вне выбранных узлов должно сохраниться. Все байты вне пропусков, включая CRLF и комментарии, остаются неизменными.
+Each replacement must be one expression without comments or new holes. Section changes, attempts to add a test or declaration, and unknown IDs produce `E_PATCH`. A type mismatch produces `E_TYPE`. The program is reparsed and checked against the same dependency snapshot. The AST outside selected nodes must remain unchanged. All bytes outside the holes, including CRLF and comments, are preserved.
 
-`fill` выводит результат только в stdout. Не перенаправляйте его в исходный файл, поскольку оболочка очистит файл до запуска компилятора. Сохраните результат отдельно. При импортах размещайте новую версию рядом с зависимостями. Перед записью из другого инструмента проверьте актуальность снимка.
+`fill` writes only to stdout. Redirecting it to the input file would truncate that file before the compiler starts. Save the result separately, alongside its dependencies when it has imports. Check that the snapshot is still current before writing from another tool.
 
-## Кэш и проверка
+## Cache and verification
 
-`Session.analyze(path)` кеширует разобранные модули, сигнатуры и результаты проверки типов в памяти процесса. Клиент переиспользуется, пока не изменились его байты и публичные сигнатуры прямых зависимостей, включая контракты. При изменении тела зависимости в нативную сборку попадает новое тело. Кэш действует между вызовами одной `Session`, в том числе при подстановке. Между отдельными командами CLI он не сохраняется.
+`Session.analyze(path)` caches parsed modules, signatures, and type-checking results in process memory. A client is reused while its bytes and the public signatures of its direct dependencies, including contracts, remain unchanged. If a dependency body changes, the native build uses the new body. The cache persists across calls to one `Session`, including substitutions. Separate CLI commands do not share it.
 
-`./tools/ci.sh` проверяет корпус версий 0.1–0.2, эталонный и нативный пути, ограничения глубины на обеих оптимизациях, имена и порядок загрузки, кэш, защиту зависимостей от перезаписи, подстановки и [отдельный эксперимент с префиксами](../bench/README.md).
+`./tools/ci.sh` checks the 0.1–0.2 corpus, reference and native execution, depth limits at both optimization levels, names and loading order, caching, protection against overwriting dependencies, substitutions, and the [prefix experiment](../bench/README.md).
 
-В 0.2 компилируются только `int` и `bool`. Строки, коллекции, диапазоны и записи остаются в плане 0.3. Команда `verify` пока не реализована.
+Version 0.2 compiles only `int` and `bool`. Strings, collections, ranges, and records are planned for 0.3. The `verify` command is not yet implemented.

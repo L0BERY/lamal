@@ -1,10 +1,10 @@
-# Проверка идеи языка для генерации кода
+# Evaluating the language design
 
-В этой папке лежит эксперимент с одной чистой функцией на файл. Компилятор проверяет типы, генерирует C11 и вызывает GCC. Готовая программа работает без Python. Вызовов других функций, циклов, массивов, строк и вещественных чисел в этой версии нет.
+This directory contains an experiment with one pure function per file. The compiler checks types, emits C11, and invokes GCC. The resulting program runs without Python. This version has no calls to other functions, loops, arrays, strings, or floating-point numbers.
 
-## Запуск в Ubuntu или WSL
+## Running on Ubuntu or WSL
 
-Из корня проекта, с Python 3 и GCC в PATH, выполните команды ниже. Путь для исполняемого файла создаётся во временной папке.
+From the project root, with Python 3 and GCC on PATH, run the following. The executable is placed in a temporary directory.
 
 ```sh
 cd experiment
@@ -16,9 +16,9 @@ python3 probe.py clamp.p -o "$build/clamp"
 python3 -m unittest -v
 ```
 
-Первая команда с Python только проверяет исходник. Встроенные тесты печатают `OK 4`, вызов с аргументами возвращает `9`. Тесты запускаются отдельно. Нарушения `in` и `out` проверяются при каждом вызове.
+The first Python command only checks the source. Built-in tests print `OK 4`, and the invocation with arguments returns `9`. Tests run separately. `in` and `out` are checked on every call.
 
-## Правила прототипа
+## Prototype rules
 
 ```text
 fn int clamp int x lo hi
@@ -31,44 +31,44 @@ test 15 0 9 9
 test 4 3 3 3
 ```
 
-- После `fn` идут тип результата, имя и группы параметров. У каждой группы один обязательный тип. Для `int x lo hi` все три параметра целочисленные. Соседние группы одного типа запрещены.
-- Порядок разделов фиксирован. После заголовка разрешены одно предусловие `in`, любое число локальных определений `let тип имя выражение`, обязательный `return`, одно постусловие `out` и любое число `test`. Каждая строка `test` содержит литералы аргументов и ожидаемый результат. Переносы строк эквивалентны пробелам.
-- Имена соответствуют `[a-z][a-z0-9_]*`. Повторное присваивание запрещено. В `out` доступен `result`. Внешний ввод и вывод выполняет оболочка программы.
-- Числовые операции `+ - * div min max` и сравнения `< > <= >= == !=` принимают по два целых. Тип `int` означает знаковое 32-битное целое. Деление округляется к нулю. Выход за диапазон при вычислении и деление на ноль дают `E_ARITH`.
-- У типа `bool` есть литералы `true false` и операции `and or not`. У `if условие значение1 значение2` ветви одного типа. Вычисляется только выбранная ветвь. У `and` и `or` есть короткое замыкание. Глубина выражения ограничена 64 уровнями вложения.
-- Компилятор сообщает первую ошибку в JSON через stderr. Строки и позиции начинаются с 1. Для ошибок исполнения без привязки к исходнику строка равна 0.
+- After `fn` come the result type, name, and parameter groups. Each group has one explicit type. In `int x lo hi`, all three parameters are integers. Adjacent groups of the same type are forbidden.
+- Sections have a fixed order. The header may be followed by one `in`, any number of `let type name expression` bindings, a required `return`, one `out`, and any number of `test` declarations. Tests contain argument literals and the expected result. Newlines are equivalent to spaces.
+- Names match `[a-z][a-z0-9_]*`. Reassignment is forbidden. `result` is visible in `out`. The program wrapper handles external I/O.
+- Numeric operations `+ - * div min max` and comparisons `< > <= >= == !=` take two integers. `int` is a signed 32-bit integer. Division truncates toward zero. Overflow and division by zero produce `E_ARITH`.
+- `bool` has literals `true false` and operations `and or not`. Both branches of `if condition a b` must have the same type. Only the selected branch is evaluated. `and` and `or` short-circuit. Expression nesting is limited to 64 levels.
+- The compiler reports the first error as JSON on stderr. Lines and columns start at 1. Runtime errors without a source location use line 0.
 
-## Как помочь модели исправить код
+## Helping a model repair code
 
-Замените выражение в `return` на `?` в копии файла. Валидатор сообщит тип пропуска и доступные переменные. Такой файл не скомпилируется, пока пропуск не заполнен.
+Replace the expression in `return` with `?` in a copy of the file. The validator reports the expected type and visible variables. The file cannot be compiled until the hole is filled.
 
 ```json
 {"code":"E_HOLE","line":3,"col":8,"exp":"int","scope":{"x":"int","lo":"int","hi":"int"}}
 ```
 
-Для этой задачи можно зафиксировать сигнатуру, условия и тесты снаружи, а модели поручить сгенерировать только `min hi max lo x`. Если модель напишет `lo`, проверка диапазона пройдёт. Тест в шестой строке обнаружит ошибку и вернёт `{"code":"E_TEST","line":6,"exp":5,"got":0}`. Постусловие здесь намеренно слабое. Формального доказательства корректности нет.
+Freeze the signature, conditions, and tests externally, and ask the model to generate only `min hi max lo x`. If it writes `lo`, the range postcondition passes. The test on line 6 detects the error and returns `{"code":"E_TEST","line":6,"exp":5,"got":0}`. This postcondition is intentionally weak. There is no formal correctness proof.
 
-## Измерения
+## Measurements
 
-Сумма токенов 12 отдельно закодированных однострочных функций без завершающего перевода строки. Везде одинаковые имена и вычисления. Заголовки библиотек, контракты, проверки переполнения и тесты в таблицу не входят. Для C предполагается доступность `bool`. Аннотации Python служат только для сравнения записи типов.
+The table sums tokens for 12 separately encoded single-line functions without a trailing newline. Names and computations are identical throughout. Library headers, contracts, overflow checks, and tests are excluded. C is assumed to have `bool` available. Python annotations are included only to compare type notation.
 
-| Вариант | o200k_base | cl100k_base | p50k_base | Qwen2.5-Coder |
+| Variant | o200k_base | cl100k_base | p50k_base | Qwen2.5-Coder |
 |---|---:|---:|---:|---:|
-| Компактный C | 180 | 179 | 225 | 179 |
-| Python с аннотациями | 192 | 191 | 274 | 191 |
-| Python без аннотаций | 153 | 152 | 184 | 152 |
-| Префикс, тип у каждого параметра | 181 | 181 | 176 | 181 |
-| То же с короткими словами | 181 | 181 | 176 | 181 |
-| Те же операции в постфиксной записи | 181 | 181 | 176 | 181 |
-| **Префикс, тип у группы параметров** | **166** | **166** | **161** | **166** |
+| Compact C | 180 | 179 | 225 | 179 |
+| Annotated Python | 192 | 191 | 274 | 191 |
+| Unannotated Python | 153 | 152 | 184 | 152 |
+| Prefix, type per parameter | 181 | 181 | 176 | 181 |
+| Same with short keywords | 181 | 181 | 176 | 181 |
+| Same operations in postfix notation | 181 | 181 | 176 | 181 |
+| **Prefix, grouped parameter types** | **166** | **166** | **161** | **166** |
 
-Компилятор принимает последнюю форму. Строки выше неё нужны для сравнения. Все параметры в выборке имеют один тип, поэтому группировка особенно выгодна. В `o200k_base` отдельно взятые выражения без сигнатур занимают 79 токенов в префиксной записи и 66 в C. Для `clamp` при `lo <= hi` встроенные `min` и `max` сокращают выражение с 11 до 5 токенов. Полный пример с контрактами и четырьмя тестами занимает 68 токенов.
+The compiler accepts the last form. Grouping is particularly effective because all parameters in the sample share a type. With `o200k_base`, expressions alone take 79 tokens in prefix notation and 66 in C. For `clamp` with `lo <= hi`, built-in `min` and `max` reduce the expression from 11 to 5 tokens. The full example with contracts and four tests uses 68 tokens.
 
-Набор `test_probe.py` сравнивает скомпилированный вариант с группами, C и обе версии Python на всех сочетаниях значений −2, 0 и 3 для каждой функции. Всего 234 набора входов. Это проверка примеров. Точность генерации и скорость работы моделей здесь не измерялись.
+`test_probe.py` compares the grouped compiled version, C, and both Python versions on all combinations of −2, 0, and 3 for each function, totaling 234 input sets. This checks examples. Model accuracy and speed were not measured.
 
-### Повторение замера
+### Reproducing the measurement
 
-В папке `experiment` выполните команды ниже. Пакеты устанавливаются во временную папку. Сеть нужна для установки зависимостей и первой загрузки словарей. Для компиляции и тестов эти пакеты не требуются.
+Run these commands from `experiment`. Packages are installed into a temporary directory. Network access is needed for dependencies and the initial vocabulary download. Compilation and tests do not require these packages.
 
 ```sh
 envdir=$(mktemp -d)
@@ -77,11 +77,11 @@ curl -fsSL https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/resolve/c03e6d3
 PYTHONPATH="$envdir" python3 measure.py --show --tokenizer "$envdir/qwen.json"
 ```
 
-Для трёх кодировок [tiktoken](https://github.com/openai/tiktoken) достаточно установить только этот пакет и запустить `measure.py` без флагов. Четвёртый столбец использует [словарь Qwen2.5-Coder-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/tree/c03e6d358207e414f1eca0bb1891e29f1db0e242), без весов модели.
+For the three [tiktoken](https://github.com/openai/tiktoken) encodings, install only that package and run `measure.py` without flags. The fourth column uses the [Qwen2.5-Coder-7B-Instruct tokenizer](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/tree/c03e6d358207e414f1eca0bb1891e29f1db0e242), without model weights.
 
-## Как проверить пользу для LLM
+## Evaluating benefits for LLMs
 
-1. Подготовить независимые скрытые тесты на вычисления, обработку последовательностей и исправление ошибок. Зафиксировать задачи до подбора синтаксиса.
-2. Сравнить C, Python и прототип в двух режимах. В первом модель пишет функцию целиком, во втором заполняет только тело при готовой сигнатуре. Правила языка, подсказки и ответы валидатора включить в стоимость.
-3. Для каждой модели и задачи повторить прогоны с одинаковым лимитом попыток. Отдельно измерить долю верных первых ответов, время и сумму всех входных и выходных токенов, делённую на число решённых задач. В числитель входят и неудачные попытки.
-4. Для проверки понимания дать моделям готовый код и попросить предсказать результат на новых входах и найти специально внесённую ошибку.
+1. Prepare independent hidden tests for computation, sequence processing, and repair. Freeze tasks before tuning syntax.
+2. Compare C, Python, and the prototype in two modes. First, the model writes the entire function. Second, it fills only the body given a signature. Include language rules, hints, and validator responses in the cost.
+3. Repeat each model/task run with the same attempt budget. Measure first-attempt accuracy, time, and total input and output tokens per solved task, including failed attempts in the numerator.
+4. To evaluate comprehension, ask models to predict results on new inputs and identify deliberately introduced defects.
